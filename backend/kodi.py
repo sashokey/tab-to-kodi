@@ -1,3 +1,4 @@
+from ipaddress import IPv4Address, IPv4Network
 import json
 import re
 import socket
@@ -8,6 +9,13 @@ REQUEST_TIMEOUT = 3
 MAX_REPLY_BYTES = 65536
 REQUEST_ID = 1
 VIDEO_PLAYER = 1
+KODI_NETWORKS = (
+    IPv4Network("10.0.0.0/8"),
+    IPv4Network("127.0.0.0/8"),
+    IPv4Network("169.254.0.0/16"),
+    IPv4Network("172.16.0.0/12"),
+    IPv4Network("192.168.0.0/16"),
+)
 DISPLAY_LABELS = ("System.ScreenMode", "System.ScreenResolution")
 DISPLAY_MODE = re.compile(
     r"^\s*([1-9]\d*)\s*[x×]\s*([1-9]\d*)p?\s*@\s*(\d+(?:[.,]\d+)?)\s*(?:Hz)?\s*(?:-|$)",
@@ -22,6 +30,13 @@ PLAYER_LABELS = {
     "droppedFrames": "VideoPlayer.DroppedFrames",
     "skippedFrames": "VideoPlayer.SkippedFrames",
 }
+
+
+def local_kodi_host(host):
+    address = IPv4Address(str(host))
+    if not any(address in network for network in KODI_NETWORKS):
+        raise ValueError("Kodi requires a local IPv4 address.")
+    return str(address)
 
 
 class Kodi:

@@ -1,5 +1,4 @@
 import argparse
-import ipaddress
 import json
 import re
 import shutil
@@ -11,7 +10,7 @@ from pathlib import Path
 
 from display import display_scale_at
 from hls import HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
-from kodi import Kodi
+from kodi import Kodi, local_kodi_host
 from pipeline import HlsSettings, Stream, numeric_setting
 from preferences import DEFAULT_PATH, NUMBER_RANGES, Preferences, valid_preference
 from sessions import Busy, Ended, Sessions
@@ -47,7 +46,7 @@ class AppServer(ThreadingHTTPServer):
 
     def kodi_destination(self, options):
         try:
-            host = str(ipaddress.IPv4Address(options.get("kodiHost", self.kodi.host)))
+            host = local_kodi_host(options.get("kodiHost", self.kodi.host))
             port = numeric_setting(options, "kodiPort", self.kodi.port, 1, 65535, int)
         except ValueError as error:
             raise RequestError(400, str(error)) from error
@@ -382,12 +381,17 @@ class Handler(BaseHTTPRequestHandler):
 def options():
     parser = argparse.ArgumentParser(description="Share a Chrome tab with Kodi over HLS.")
     parser.add_argument("--port", type=int, default=8090, help="Local web and HLS port (default: 8090)")
-    parser.add_argument("--kodi-host", type=ipaddress.IPv4Address)
+    parser.add_argument("--kodi-host", help="Local IPv4 address for Kodi")
     parser.add_argument("--kodi-port", type=int, default=9090, help="Kodi JSON-RPC TCP port (default: 9090)")
     parser.add_argument("--ffmpeg", help="Path to the externally installed FFmpeg")
     parser.add_argument("--video-mbps", type=int, default=20, help="Video bitrate goal (default: 20)")
     parser.add_argument("--settings-file", type=Path, default=DEFAULT_PATH)
     args = parser.parse_args()
+    if args.kodi_host is not None:
+        try:
+            args.kodi_host = local_kodi_host(args.kodi_host)
+        except ValueError as error:
+            parser.error(str(error))
     if not 0 <= args.port <= 65535 or not 1 <= args.kodi_port <= 65535:
         parser.error("Ports must be in range 1–65535 (0 selects a free local port).")
     if not 1 <= args.video_mbps <= 100:

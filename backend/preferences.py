@@ -1,10 +1,11 @@
 import json
 from collections import OrderedDict
-from ipaddress import IPv4Address
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
 from urllib.parse import urlsplit
+
+from kodi import local_kodi_host
 
 
 DEFAULT_PATH = Path.home() / "Library" / "Application Support" / "Tab to Kodi" / "settings.json"
@@ -34,7 +35,7 @@ def valid_preference(name, value):
         return value in ("1920x1080", "1600x900", "1280x720")
     try:
         if name == "kodi-host":
-            IPv4Address(value)
+            local_kodi_host(value)
             return True
         if name == "window-url" and len(value) <= 2048:
             url = urlsplit(value)

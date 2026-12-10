@@ -325,6 +325,24 @@ test("Source URLs are saved in the form Chrome opens", async () => {
   assert.equal(preferences["window-url"], "https://example.test/video")
 })
 
+test("A public Kodi address cannot be saved or start capture", async () => {
+  const preferences: Record<string, unknown> = {}
+  const ui = page({ preferences })
+  await wait()
+  const host = ui.controls("kodi-host")
+  host.value = "8.8.8.8"
+  await host.fire("input")
+  await ui.controls("start").click()
+  assert.equal(preferences["kodi-host"], undefined)
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /local IPv4 address/)
+
+  host.value = "192.168.1.7"
+  await host.fire("input")
+  await wait()
+  assert.equal(preferences["kodi-host"], "192.168.1.7")
+})
+
 test("A successful edit keeps an unrelated save error visible", async () => {
   const ui = page({ save: async changes => !("video-mbps" in changes) || changes["video-mbps"] === 25 })
   await wait()

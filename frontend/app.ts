@@ -207,7 +207,10 @@ function destinationKey({ kodiHost, kodiPort }: KodiDestination): string {
 
 function validKodiHost(host: string): boolean {
   const octets = host.split(".")
-  return octets.length === 4 && octets.every(octet => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255)
+  if (octets.length !== 4 || octets.some(octet => !/^(0|[1-9]\d{0,2})$/.test(octet) || Number(octet) > 255)) return false
+  const [first, second] = octets.map(Number)
+  return first === 10 || first === 127 || (first === 169 && second === 254) ||
+    (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
 }
 
 function validDestination({ kodiHost, kodiPort }: KodiDestination): boolean {
@@ -248,7 +251,7 @@ function displayStatus(lookup: DisplayLookup | undefined): string {
     return "Kodi display: " + resolution(lookup.mode) + " at " + rate + " Hz"
   }
   if (lookup?.state === "error") return lookup.message
-  if (!validDestination(kodiDestination())) return "Enter a valid Kodi address and TCP port."
+  if (!validDestination(kodiDestination())) return "Enter a local Kodi IPv4 address and TCP port."
   return lookup?.state === "loading" ? "Reading Kodi display mode…" : "Waiting for Kodi display mode…"
 }
 
@@ -596,6 +599,12 @@ async function startCapture() {
   if (useNewWindow && !captureWindow) return
   if (!validateFields(FIELD_IDS)) return
   const options = currentOptions(captureWindow)
+  if (!validKodiHost(options.server.kodiHost)) {
+    show("Enter a local IPv4 address for Kodi.", "error")
+    controls["kodi-host"].closest("details")?.setAttribute("open", "")
+    controls["kodi-host"].focus()
+    return
+  }
   changing = true
   enableControls()
   let captured: MediaStream | undefined

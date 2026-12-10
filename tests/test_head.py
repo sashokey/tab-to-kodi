@@ -1,3 +1,4 @@
+from contextlib import redirect_stderr
 import io
 import json
 import sys
@@ -9,7 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from hls import HlsBuffer
 from kodi import Kodi
-from tab_to_kodi import AppServer, Handler
+from tab_to_kodi import AppServer, Handler, options
 
 
 class MemoryConnection:
@@ -73,7 +74,7 @@ class PreferencesTest(unittest.TestCase):
     def test_saves_edited_preferences_across_server_restart_without_a_capture(self):
         server = self.server()
         first = {
-            "kodi-host": "192.0.2.7", "kodi-port": 9091, "video-mbps": 24.5,
+            "kodi-host": "192.168.0.7", "kodi-port": 9091, "video-mbps": 24.5,
             "send-audio": False, "start-buffer": 7.5, "source": "new", "match-kodi-display": True,
             "window-url": "https://example.test/video", "window-resolution": "1280x720",
         }
@@ -99,12 +100,18 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(self.request(server, "GET", peer="192.0.2.1")[0], 403)
         self.assertFalse(self.path.exists())
 
+    def test_non_local_kodi_addresses_cannot_overwrite_saved_settings(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "POST", {"kodi-host": "192.168.0.7"})[0], 204)
+        self.assertEqual(self.request(server, "POST", {"kodi-host": "8.8.8.8"})[0], 400)
+        self.assertEqual(self.request(server, "GET")[1]["preferences"], {"kodi-host": "192.168.0.7"})
+
 
 class KodiDisplayTest(unittest.TestCase):
-    def request(self, mode, origin="http://localhost:8090"):
+    def request(self, mode, origin="http://localhost:8090", host="192.168.0.42"):
         server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
         self.addCleanup(server.server_close)
-        body = json.dumps({"kodiHost": "192.0.2.42", "kodiPort": 9190}).encode()
+        body = json.dumps({"kodiHost": host, "kodiPort": 9190}).encode()
         headers = f"Host: localhost:8090\r\nOrigin: {origin}\r\nContent-Length: {len(body)}\r\n"
         connection = MemoryConnection("/api/kodi-display", "POST", headers, body)
         with patch("socket.create_connection") as connect:
@@ -117,7 +124,22 @@ class KodiDisplayTest(unittest.TestCase):
     def test_looks_up_the_requested_destination(self):
         status, response, connect = self.request("1920x1080 @ 59.940060 - Full Screen")
         self.assertEqual((status, response), (200, {"width": 1920, "height": 1080, "fps": 59.94006}))
-        connect.assert_called_once_with(("192.0.2.42", 9190), timeout=3)
+        connect.assert_called_once_with(("192.168.0.42", 9190), timeout=3)
+
+    def test_preserves_local_kodi_address_ranges(self):
+        for host in ("10.0.0.42", "172.31.0.42", "127.0.0.1", "169.254.0.42"):
+            with self.subTest(host=host):
+                status, _, connect = self.request("1920x1080 @ 60 Hz", host=host)
+                self.assertEqual(status, 200)
+                connect.assert_called_once_with((host, 9190), timeout=3)
+
+    def test_rejects_non_local_kodi_before_connecting(self):
+        for host in ("8.8.8.8", "172.32.0.42", "100.64.0.42", "0.0.0.0", "224.0.0.1"):
+            with self.subTest(host=host):
+                status, response, connect = self.request("1920x1080 @ 60 Hz", host=host)
+                self.assertEqual(status, 400)
+                self.assertIn("local IPv4 address", response["error"])
+                connect.assert_not_called()
 
     def test_rejects_an_unsupported_output_mode(self):
         status, response, _ = self.request("3840x2160 @ 60 - Full Screen")
@@ -132,6 +154,15 @@ class KodiDisplayTest(unittest.TestCase):
         status, _, connect = self.request("", origin="https://example.test")
         self.assertEqual(status, 403)
         connect.assert_not_called()
+
+
+class KodiOptionsTest(unittest.TestCase):
+    def test_rejects_non_local_kodi_from_the_command_line(self):
+        with patch.object(sys, "argv", ["tab_to_kodi.py", "--kodi-host", "8.8.8.8"]), redirect_stderr(io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as failure:
+                options()
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn("local IPv4 address", stderr.getvalue())
 
 
 class DisplayScaleTest(unittest.TestCase):
