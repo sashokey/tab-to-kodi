@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tab to Kodi</title>
+  <link rel="icon" href="/favicon.png" type="image/png" sizes="32x32">
+  <style>
+    :root {
+      --page: #121212;
+      --surface: #1d1d1d;
+      --control: #2d2d2d;
+      --line: #393939;
+      --control-line: #777777;
+      --text: #eeeeee;
+      --muted: #bcbcbc;
+      --label: #d4d4d4;
+      --accent: #dcdcdc;
+      --on-accent: #171717;
+      color-scheme: dark;
+      font: 15px/1.5 system-ui, sans-serif;
+      background: var(--page);
+      color: var(--text);
+      accent-color: var(--accent);
+    }
+    ::selection { background: var(--accent); color: var(--on-accent); }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 46px 24px; }
+    main { max-width: 1120px; margin: auto; }
+    header, .card, details {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: clamp(18px, 3vw, 28px);
+    }
+    header { display: grid; gap: 20px; margin-bottom: 16px; }
+    h1 { margin: 0; font-size: clamp(36px, 6vw, 58px); letter-spacing: -.06em; line-height: 1; }
+    h2 { margin: 0 0 14px; font-size: 1.15rem; }
+    p { margin: 0; color: var(--muted); }
+    .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+    button, input, select {
+      font: inherit;
+      color: inherit;
+      border: 1px solid var(--control-line);
+      background: var(--control);
+      border-radius: 8px;
+    }
+    button { font-weight: 650; padding: 8px 14px; cursor: pointer; }
+    :is(button,input,select,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    :is(button,input,select):disabled { opacity: .48; cursor: default; }
+    button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    #status { color: var(--text); font-weight: 600; min-height: 1.5em; overflow-wrap: anywhere; }
+    #status[data-tone="error"] { border-inline-start: 2px solid var(--accent); padding-inline-start: 10px; }
+    .numbers, .columns { display: grid; gap: 16px; }
+    .numbers { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); margin: 0; border-top: 1px solid var(--line); padding-top: 16px; }
+    .numbers dd { font-size: 1.35rem; font-weight: 650; }
+    .columns { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .stack { display: grid; gap: 16px; }
+    dt { color: var(--muted); font-size: .88rem; }
+    dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .stats { margin: 0; display: grid; gap: 8px; }
+    .stats div { display: grid; grid-template-columns: minmax(110px, .9fr) 1.1fr; gap: 12px; }
+    details summary { cursor: pointer; font-weight: 650; }
+    details[open] summary { margin-bottom: 16px; }
+    fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+    label { display: grid; gap: 4px; color: var(--label); font-size: .9rem; }
+    input, select { width: 100%; min-width: 0; padding: 6px 9px; }
+    input:is([type=checkbox],[type=radio]) { width: auto; }
+    #source-settings legend { color: var(--muted); padding: 0; margin-bottom: 6px; }
+    .source-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+    .source-choices label { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--control-line); border-radius: 8px; }
+    .source-choices label:has(input:checked) { border-color: var(--accent); background: var(--control); }
+    #window-fields { margin-top: 12px; }
+    #open-window { margin-top: 10px; }
+    .check { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; }
+    .divider { border-top: 1px solid var(--line); margin: 18px 0; }
+    .hint { margin-top: 12px; font-size: .83rem; }
+    @media (max-width: 760px) {
+      body { padding: 20px 14px; }
+      .columns { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Tab to Kodi</h1>
+      <fieldset id="source-settings" disabled>
+        <legend>Source</legend>
+        <div class="source-choices">
+          <label><input id="source-existing" type="radio" name="source" checked> Existing Tab</label>
+          <label><input id="source-new" type="radio" name="source"> New Window</label>
+        </div>
+        <div id="window-fields" hidden>
+          <label>URL (optional) <input id="window-url" type="text" inputmode="url"></label>
+          <button id="open-window" type="button" disabled>Open Window</button>
+        </div>
+      </fieldset>
+      <div class="buttons">
+        <button id="start" type="button" class="primary" disabled>Start</button>
+        <button id="stop" type="button" disabled>Stop</button>
+        <button id="play" type="button" disabled>Play on Kodi</button>
+      </div>
+      <p id="status" role="status">Connecting to the local server…</p>
+      <p class="hint" id="settings-error" role="status" hidden></p>
+      <dl class="numbers">
+        <div><dt>Kodi</dt><dd id="destination">—</dd></div>
+        <div><dt>Video target</dt><dd id="target">—</dd></div>
+        <div><dt>HLS average</dt><dd id="bitrate">—</dd></div>
+        <div><dt>HLS frame rate</dt><dd id="measured-fps">—</dd></div>
+      </dl>
+    </header>
+
+    <div class="columns">
+      <div class="stack">
+        <section class="card">
+          <h2>Capture settings</h2>
+          <fieldset id="capture-settings" disabled>
+            <div class="form-grid">
+              <label>Max width <input id="max-width" type="number" min="320" max="1920" required></label>
+              <label>Max height <input id="max-height" type="number" min="180" max="1080" required></label>
+              <label>FPS <input id="fps" type="number" min="1" max="60" step="any" required></label>
+              <label>Video target (Mbps) <input id="video-mbps" type="number" min="1" max="100" step="0.1" required></label>
+              <label>Audio target (kbps) <input id="audio-kbps" type="number" min="32" max="320" required></label>
+            </div>
+            <div id="kodi-display-fields" hidden>
+              <label class="check"><input id="match-kodi-display" type="checkbox"> Match Kodi display</label>
+              <p class="hint" id="kodi-display-mode" role="status" hidden></p>
+              <button id="retry-kodi-display" type="button" hidden>Retry display lookup</button>
+            </div>
+            <label class="check"><input id="send-audio" type="checkbox"> Send tab audio</label>
+            <label class="check"><input id="mute-local" type="checkbox"> Mute the captured tab on this Mac</label>
+          </fieldset>
+          <p class="hint">Settings apply to the next capture.</p>
+        </section>
+
+        <details>
+          <summary>Connection and HLS settings</summary>
+          <fieldset id="advanced-settings" class="form-grid" disabled>
+            <label>Kodi IPv4 address <input id="kodi-host" spellcheck="false" required></label>
+            <label>Kodi TCP port <input id="kodi-port" type="number" min="1" max="65535" required></label>
+            <label>Keyframe interval (ms) <input id="keyframe-ms" type="number" min="500" max="6000" step="100" required></label>
+            <label>Upload chunk (ms) <input id="chunk-ms" type="number" min="250" max="1000" step="50" required></label>
+            <label>HLS segment target (s) <input id="segment-seconds" type="number" min="1" max="10" step="0.1" required></label>
+            <label>HLS window (segments) <input id="playlist-size" type="number" min="3" max="20" required></label>
+            <label>Start buffer (s) <input id="start-buffer" type="number" min="1" step="0.1" required></label>
+          </fieldset>
+          <p class="hint" id="server-info"></p>
+        </details>
+
+        <section class="card">
+          <h2>Chrome capture</h2>
+          <dl class="stats">
+            <div><dt>Captured video</dt><dd id="captured-video">—</dd></div>
+            <div><dt>Captured audio</dt><dd id="captured-audio">—</dd></div>
+            <div><dt>Local audio</dt><dd id="local-audio">—</dd></div>
+            <div><dt>Recorder format</dt><dd id="recorder-format">—</dd></div>
+            <div><dt>Recorder bitrates</dt><dd id="recorder-targets">—</dd></div>
+            <div><dt>Queued upload</dt><dd id="queued">—</dd></div>
+            <div><dt>Accepted upload</dt><dd id="ingested">—</dd></div>
+            <div><dt>Upload errors</dt><dd id="upload-errors">—</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <div class="stack">
+        <section class="card">
+          <h2>HLS stream</h2>
+          <dl class="stats">
+            <div><dt>Playlist window</dt><dd id="window-size">—</dd></div>
+            <div><dt>Peak segment rate</dt><dd id="peak-rate">—</dd></div>
+            <div><dt>Latest segment</dt><dd id="segment">—</dd></div>
+            <div><dt>Encoded video</dt><dd id="video-format">—</dd></div>
+            <div><dt>Encoded audio</dt><dd id="audio-format">—</dd></div>
+            <div><dt>Video / audio / overhead</dt><dd id="rates">—</dd></div>
+            <div><dt>Video frames / keyframes</dt><dd id="frame-count">—</dd></div>
+            <div><dt>Audio packets</dt><dd id="audio-packets">—</dd></div>
+            <div><dt>Longest video interval</dt><dd id="frame-gap">—</dd></div>
+            <div><dt>Long timestamp gaps</dt><dd id="gap-count">—</dd></div>
+            <div><dt>Corrupt packets / warnings</dt><dd id="corrupt">—</dd></div>
+            <div><dt>Segments sent to Kodi</dt><dd id="delivered">—</dd></div>
+            <div><dt>Missing / interrupted</dt><dd id="delivery-errors">—</dd></div>
+          </dl>
+          <p class="hint">Frame and track measurements use the latest complete segment. Timing gaps indicate irregular frame spacing.</p>
+        </section>
+
+        <section class="card">
+          <h2>Kodi playback</h2>
+          <dl class="stats">
+            <div><dt>State</dt><dd id="kodi-state">—</dd></div>
+            <div><dt>Position / cache</dt><dd id="kodi-position">—</dd></div>
+            <div><dt>Video</dt><dd id="kodi-video">—</dd></div>
+            <div><dt>Audio</dt><dd id="kodi-audio">—</dd></div>
+            <div><dt>Dropped / skipped frames</dt><dd id="kodi-drops">—</dd></div>
+          </dl>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

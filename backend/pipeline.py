@@ -1,0 +1,139 @@
+import os
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+
+from hls import HlsBuffer, PLAYLIST_NAME
+from telemetry import Telemetry, bitrate
+
+
+@dataclass(frozen=True)
+class HlsSettings:
+    segment_seconds: float = 1.8
+    playlist_size: int = 8
+    start_buffer_seconds: float = 5.5
+
+    @classmethod
+    def from_request(cls, settings):
+        defaults = cls()
+        segment = numeric_setting(settings, "segmentSeconds", defaults.segment_seconds, 1, 10)
+        window = numeric_setting(settings, "playlistSize", defaults.playlist_size, 3, 20, int)
+        startup = numeric_setting(settings, "startBufferSeconds", defaults.start_buffer_seconds, 1, segment * window)
+        return cls(segment, window, startup)
+
+    def to_dict(self):
+        return {
+            "segmentSeconds": self.segment_seconds,
+            "playlistSize": self.playlist_size,
+            "startBufferSeconds": self.start_buffer_seconds,
+        }
+
+
+def numeric_setting(settings, name, default, low, high, value_type=float):
+    value = settings.get(name, default)
+    types = (int, float) if value_type == float else (value_type,)
+    if type(value) not in types or not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}.")
+    return value
+
+
+class Stream:
+    def __init__(self, ffmpeg, settings, kodi, port):
+        self.id = uuid.uuid4().hex
+        self.settings = settings
+        self.kodi = kodi
+        self.telemetry = Telemetry()
+        self.last_upload = time.monotonic()
+        self.hls = HlsBuffer(settings.playlist_size)
+        self._errors = tempfile.TemporaryFile()
+        self._source_lock = threading.Lock()
+        try:
+            self._process = subprocess.Popen(
+                self._command(ffmpeg, port), stdin=subprocess.PIPE, stderr=self._errors,
+                stdout=subprocess.DEVNULL, env={**os.environ, "no_proxy": "127.0.0.1"},
+            )
+        except OSError:
+            self._errors.close()
+            raise
+
+    def _command(self, ffmpeg, port):
+        playlist = f"http://127.0.0.1:{port}{self.playlist_path}"
+        segments = playlist.rsplit("/", 1)[0] + "/segment-%06d.ts"
+        return [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
+            "-probesize", "1000000", "-analyzeduration", "1000000",
+            "-f", "mp4", "-i", "pipe:0",
+            "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+            "-f", "hls", "-hls_time", str(self.settings.segment_seconds),
+            "-hls_list_size", str(self.settings.playlist_size),
+            "-hls_flags", "independent_segments+omit_endlist",
+            "-method", "PUT",
+            "-hls_segment_filename", segments,
+            playlist,
+        ]
+
+    @property
+    def playlist_path(self):
+        return f"/hls/{self.id}/{PLAYLIST_NAME}"
+
+    def upload(self, data):
+        with self._source_lock:
+            self.last_upload = time.monotonic()
+            self._process.stdin.write(data)
+            self._process.stdin.flush()
+            self.telemetry.record(ingestedChunks=1, ingestedBytes=len(data))
+
+    def process_error(self):
+        error = self.hls.error
+        if error:
+            return error
+        if self._process.poll() is None:
+            return None
+        try:
+            self._errors.seek(0)
+            detail = self._errors.read(2048).decode(errors="replace").strip()
+        except ValueError:
+            detail = ""
+        return f"FFmpeg stopped. {detail}".strip()
+
+    def has_start_buffer(self, duration=None):
+        if duration is None:
+            with self.hls.window() as (segments, _):
+                duration = sum(segment.seconds for segment in segments)
+        return duration >= self.settings.start_buffer_seconds
+
+    def status(self):
+        with self.hls.window() as (segments, latest_data):
+            duration = sum(segment.seconds for segment in segments)
+            byte_count = sum(segment.size for segment in segments)
+            error = self.process_error()
+            latest = segments[-1] if segments else None
+            return {
+                "ready": error is None and self.has_start_buffer(duration),
+                "error": error,
+                "bufferSeconds": round(duration, 1),
+                "averageMbps": bitrate(byte_count, duration),
+                "peakSegmentMbps": max((bitrate(segment.size, segment.seconds) for segment in segments), default=None),
+                "segmentCount": len(segments),
+                "latest": self.telemetry.sample(latest, latest_data),
+                "transfer": self.telemetry.transfer(),
+            }
+
+    def close(self):
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        with self._source_lock:
+            try:
+                self._process.stdin.close()
+            except BrokenPipeError:
+                pass
+            self._errors.close()
+        self.hls.close()

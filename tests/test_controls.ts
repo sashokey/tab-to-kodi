@@ -1,0 +1,1023 @@
+import * as assert from "node:assert/strict"
+import * as fs from "node:fs"
+import { test } from "node:test"
+import * as vm from "node:vm"
+
+const sourceFile = process.env.TAB_TO_KODI_WEB_JS
+const wait = () => new Promise<void>(resolve => setImmediate(resolve))
+
+type Callback = () => Promise<void> | void
+type DisplayMode = { width: number; height: number; fps: number }
+type KodiDestination = { kodiHost: string; kodiPort: number }
+type CaptureRequest = {
+  audio: false | { suppressLocalAudioPlayback: boolean }
+  video: { frameRate: { ideal: number; max: number }; width?: { ideal?: number; max?: number }; height?: { ideal?: number; max?: number }; resizeMode?: string }
+}
+
+class Element {
+  disabled = false
+  checked = false
+  hidden = false
+  value = ""
+  textContent = ""
+  max = ""
+  validationMessage = ""
+  readonly type: string
+  private readonly callbacks = new Map<string, Callback>()
+
+  constructor(type = "text") { this.type = type }
+
+  checkValidity() { return !this.max || Number(this.value) <= Number(this.max) }
+  setCustomValidity(message: string) { this.validationMessage = message }
+  reportValidity() { return !this.validationMessage }
+  focus() {}
+  closest() { return null }
+
+  addEventListener(name: string, callback: Callback) {
+    this.callbacks.set(name, callback)
+  }
+
+  async fire(name: string) {
+    const callback = this.callbacks.get(name)
+    assert.ok(callback, "Missing " + name + " listener")
+    await callback()
+  }
+
+  click() {
+    return this.fire("click")
+  }
+}
+
+function page({ includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
+  displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
+  stopFailure = "",
+  readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
+    ({ width: 1920, height: 1080, fps: 59.94006 }),
+  createSession = async () => {},
+  preferences = {} as Record<string, unknown>,
+  save = async (_changes: Record<string, unknown>) => true,
+} = {}) {
+  assert.ok(sourceFile && fs.existsSync(sourceFile), "The compiled capture page does not exist")
+  const controls = new Map<string, Element>()
+  const requests: { url: string; options: RequestInit }[] = []
+  const recorderStarts: number[] = []
+  const recorderOptions: MediaRecorderOptions[] = []
+  const activation = { isActive: true }
+  let now = 1000
+  const tracks: { stop(): void; addEventListener(): void }[] = []
+  const captureOptions: CaptureRequest[] = []
+  const openRequests: { url: string; target: string; features: string }[] = []
+  const navigations: string[] = []
+  const popupAddress = new Element()
+  const popupForm = new EventTarget()
+  let frameSize = { width: 1920, height: 1018 }
+  let nativeSize: typeof frameSize | undefined
+  let frameDeadline: Callback | undefined
+  let stoppedTracks = 0
+  let playCount = 0
+  let poll: Callback | undefined
+  const getElement = (id: string) => {
+    let element = controls.get(id)
+    if (!element) {
+      element = new Element(["send-audio", "mute-local", "match-kodi-display"].includes(id) ? "checkbox" : "text")
+      controls.set(id, element)
+    }
+    return element
+  }
+  tracks.push({ stop() { stoppedTracks++ }, addEventListener() {} })
+  if (includeAudio) tracks.push({ stop() { stoppedTracks++ }, addEventListener() {} })
+  const videoEvents = new EventTarget()
+  const videoTrack = {
+    ...tracks[0],
+    addEventListener: videoEvents.addEventListener.bind(videoEvents),
+    getSettings: () => ({ ...frameSize, displaySurface: "browser", screenPixelRatio: nativeSize && devicePixelRatio }),
+    getCapabilities: () => ({ width: { max: nativeSize?.width }, height: { max: nativeSize?.height } }),
+  }
+  const stream = {
+    getTracks: () => tracks,
+    getVideoTracks: () => [videoTrack],
+    getAudioTracks: () => tracks.slice(1),
+  }
+  const preview = Object.assign(new EventTarget(), {
+    muted: false, srcObject: null as object | null, videoWidth: 0, videoHeight: 0,
+    readyState: 0, HAVE_CURRENT_DATA: 2,
+    async play() {
+      if (deliversVideo) deliverFrame(frameSize.width, frameSize.height)
+    },
+    pause() {},
+  })
+  function deliverFrame(width: number, height: number) {
+    const eventName = preview.readyState === 0 ? "loadeddata" : "resize"
+    preview.readyState = preview.HAVE_CURRENT_DATA
+    preview.videoWidth = width
+    preview.videoHeight = height
+    preview.dispatchEvent(new Event(eventName))
+  }
+  let recorder: Recorder | undefined
+  class Recorder {
+    state: RecordingState
+    dataavailable?: (event: { data: Blob }) => void
+
+    static isTypeSupported(mimeType: string) {
+      return mimeType.includes("avc1,mp4a.40.2") || (supportsAvc3 && mimeType.includes("avc3,mp4a.40.2"))
+    }
+    constructor(recorded: typeof stream, options: MediaRecorderOptions) {
+      assert.equal(recorded, stream)
+      recorderOptions.push(options)
+      recorder = this
+      this.state = "inactive"
+    }
+    addEventListener(event: string, callback: (event: { data: Blob }) => void) {
+      if (event === "dataavailable") this.dataavailable = callback
+    }
+    start(interval: number) {
+      recorderStarts.push(interval)
+      this.state = "recording"
+    }
+    stop() {
+      this.state = "inactive"
+    }
+  }
+  const ok = (data: unknown) => new Response(JSON.stringify(data))
+  const fetch = async (url: string, options: RequestInit) => {
+    requests.push({ url, options })
+    switch (url) {
+      case "/api/settings":
+        if (legacyServer) return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090" })
+        if (options.method === "POST") {
+          assert.ok(typeof options.body === "string")
+          const body = JSON.parse(options.body) as { preferences?: Record<string, unknown> }
+          const changes = body.preferences ?? body
+          if (!await save(changes)) return new Response(JSON.stringify({ error: "Could not save settings." }), { status: 500 })
+          Object.assign(preferences, changes)
+          return new Response(null, { status: 204 })
+        }
+        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
+      case "/api/display-scale": return ok({ scale: displayScale })
+      case "/api/kodi-display": {
+        const mode = await readDisplay(JSON.parse(String(options.body)))
+        return mode ? ok(mode) : new Response(JSON.stringify({ error: "Kodi did not answer." }), { status: 502 })
+      }
+      case "/api/session":
+        await createSession()
+        return ok({ id: "capture" })
+      case "/api/session/capture": return ok({
+        ready: true, averageMbps: 17.5, bufferSeconds: 6, peakSegmentMbps: 21.3, segmentCount: 3,
+        latest: { measuredFps: 59.97, videoMbps: 18.1, audioMbps: 0.19, overheadMbps: 0.5,
+          videoFrames: 120, keyFrames: 1, longVideoGaps: 0, corruptPackets: 0, demuxWarnings: 0,
+          video: { codec_name: "h264", width: 1920, height: 1018 } },
+        transfer: { segmentsServed: 4, missingSegments: 0, interruptedSegments: 0 },
+      })
+      case "/api/session/capture/kodi": return ok({ playback: { fps: "59.940", speed: 1, cachePercent: 100 } })
+      case "/api/session/capture/data": return new Response(null, { status: 204 })
+      case "/api/session/capture/stop": return stopFailure
+        ? new Response(JSON.stringify({ error: stopFailure }), { status: 500 })
+        : new Response(null, { status: 204 })
+      case "/api/session/capture/play":
+        playCount++
+        if (playCount === 1) return new Response(JSON.stringify({ error: "Kodi is offline." }), { status: 502 })
+        return ok({ playing: true })
+      default: throw new Error("Unexpected request " + url)
+    }
+  }
+  vm.runInNewContext(fs.readFileSync(sourceFile, "utf8"), {
+    document: { getElementById: getElement, createElement: () => preview },
+    URL,
+    window: {
+      devicePixelRatio,
+      screen: { availLeft: -1600, availTop: 24 },
+      open(url: string, target: string, features: string) {
+        openRequests.push({ url, target, features })
+        if (popupBlocked) return null
+        const popup = {
+          opener: {} as object | null,
+          document: {
+            documentElement: { style: {} },
+            body: { append() {} },
+            createElement: () => Object.assign(popupForm, { elements: { namedItem: () => popupAddress } }),
+          },
+          location: { replace(destination: string) {
+            assert.equal(popup.opener, null)
+            navigations.push(destination)
+          } },
+        }
+        return popup
+      },
+    },
+    navigator: { userAgent, userActivation: activation, mediaDevices: { getDisplayMedia: async (options: CaptureRequest) => {
+      captureOptions.push(options)
+      return stream
+    } } },
+    MediaRecorder: Recorder,
+    MediaStream: class { constructor(readonly videoTracks: typeof videoTrack[]) {} },
+    AbortController,
+    performance: { now: () => now },
+    crypto,
+    fetch,
+    setInterval(callback: Callback, period: number) { if (period === 1000) poll = callback; return period },
+    clearInterval() {},
+    setTimeout(callback: Callback) { frameDeadline = callback; return 1 },
+    clearTimeout() { frameDeadline = undefined },
+    addEventListener() {},
+    AbortSignal,
+    Blob,
+  })
+  return {
+    controls: getElement, requests, captureOptions, recorderStarts, recorderOptions, openRequests, navigations,
+    popupAddress, submitPopup: () => popupForm.dispatchEvent(new Event("submit", { cancelable: true })),
+    advanceTime(milliseconds: number) { now += milliseconds },
+    setFrameSize(width: number, height: number) { frameSize = { width, height } },
+    setNativeSize(width: number, height: number) {
+      nativeSize = { width, height }
+      videoEvents.dispatchEvent(new Event("configurationchange"))
+    },
+    deliverFrame,
+    setUserActivation(active: boolean) { activation.isActive = active },
+    expireFrameWait: () => frameDeadline?.(),
+    endSharing() {
+      frameSize = { width: 0, height: 0 }
+      videoEvents.dispatchEvent(new Event("ended"))
+    },
+    previewAttached: () => preview.srcObject !== null,
+    tick: () => {
+      assert.ok(poll)
+      return poll()
+    },
+    emit: (data: Blob) => {
+      const listener = recorder?.dataavailable
+      assert.ok(listener)
+      listener({ data })
+    },
+    get stoppedTracks() { return stoppedTracks },
+  }
+}
+
+test("Edits are saved by the app and restored in a fresh page without starting a capture", async () => {
+  const preferences: Record<string, unknown> = {}
+  const ui = page({ preferences })
+  await wait()
+  ui.controls("video-mbps").value = "24.5"
+  await ui.controls("video-mbps").fire("input")
+  ui.controls("send-audio").checked = false
+  await ui.controls("send-audio").fire("input")
+  ui.controls("source-new").checked = true
+  await ui.controls("source-new").fire("change")
+  ui.controls("window-url").value = "https://example.test/video"
+  await ui.controls("window-url").fire("input")
+  ui.controls("max-width").value = "1280"
+  await ui.controls("max-width").fire("input")
+  ui.controls("max-height").value = "720"
+  await ui.controls("max-height").fire("input")
+  await wait()
+
+  assert.equal(ui.requests.filter(request => request.url === "/api/session").length, 0)
+  assert.deepEqual(preferences, { "video-mbps": 24.5, "send-audio": false, source: "new",
+    "window-url": "https://example.test/video", "max-width": 1280, "max-height": 720 })
+  const reopened = page({ preferences })
+  await wait()
+  assert.equal(reopened.controls("video-mbps").value, "24.5")
+  assert.equal(reopened.controls("send-audio").checked, false)
+  assert.equal(reopened.controls("source-new").checked, true)
+  assert.equal(reopened.controls("window-url").value, "https://example.test/video")
+  assert.equal(reopened.controls("max-width").value, "1280")
+  assert.equal(reopened.controls("max-height").value, "720")
+  assert.equal(reopened.controls("start").disabled, true)
+})
+
+test("Rapid edits are dispatched even while an earlier save is awaiting a reply", async () => {
+  let release = () => {}
+  const firstSave = new Promise<boolean>(resolve => { release = () => resolve(true) })
+  const ui = page({ save: changes => "video-mbps" in changes ? firstSave : Promise.resolve(true) })
+  await wait()
+  try {
+    ui.controls("video-mbps").value = "24"
+    await ui.controls("video-mbps").fire("input")
+    ui.controls("fps").value = "30"
+    await ui.controls("fps").fire("input")
+    assert.equal(ui.requests.filter(request => request.options.method === "POST").length, 2)
+    assert.ok(ui.requests.filter(request => request.options.method === "POST").every(request => request.options.keepalive))
+  } finally {
+    release()
+  }
+})
+
+test("Changing the playlist size saves a start buffer that becomes valid", async () => {
+  const preferences = { "segment-seconds": 1, "playlist-size": 3 }
+  const ui = page({ preferences })
+  await wait()
+  ui.controls("start-buffer").value = "3.5"
+  await ui.controls("start-buffer").fire("input")
+  await wait()
+  assert.deepEqual(preferences, { "segment-seconds": 1, "playlist-size": 3 })
+  ui.controls("playlist-size").value = "4"
+  await ui.controls("playlist-size").fire("input")
+  await wait()
+  assert.deepEqual(preferences, { "segment-seconds": 1, "playlist-size": 4, "start-buffer": 3.5 })
+})
+
+test("Source URLs are saved in the form Chrome opens", async () => {
+  const preferences: Record<string, unknown> = {}
+  const ui = page({ preferences })
+  await wait()
+  ui.controls("window-url").value = "https:example.test/video"
+  await ui.controls("window-url").fire("input")
+  await wait()
+  assert.equal(preferences["window-url"], "https://example.test/video")
+})
+
+test("A successful edit keeps an unrelated save error visible", async () => {
+  const ui = page({ save: async changes => !("video-mbps" in changes) || changes["video-mbps"] === 25 })
+  await wait()
+  ui.controls("video-mbps").value = "24"
+  await ui.controls("video-mbps").fire("input")
+  await wait()
+  assert.equal(ui.controls("settings-error").hidden, false)
+  ui.controls("fps").value = "30"
+  await ui.controls("fps").fire("input")
+  await wait()
+  assert.equal(ui.controls("settings-error").hidden, false)
+  ui.controls("video-mbps").value = "25"
+  await ui.controls("video-mbps").fire("input")
+  await wait()
+  assert.equal(ui.controls("settings-error").hidden, true)
+})
+
+test("Start captures tab audio, sends ordered MP4, and allows Kodi to retry", async () => {
+  const ui = page()
+  await wait()
+  assert.equal(ui.controls("start").disabled, false)
+  assert.equal(ui.controls("window-fields").hidden, true)
+  ui.controls("video-mbps").value = "24"
+  await ui.controls("start").click()
+  const audio = ui.captureOptions[0].audio
+  assert.ok(audio)
+  assert.equal(audio.suppressLocalAudioPlayback, true)
+  assert.equal(ui.captureOptions[0].video.frameRate.ideal, 60)
+  assert.match(ui.recorderOptions[0].mimeType ?? "", /avc1,mp4a\.40\.2/)
+  assert.equal(ui.recorderOptions[0].videoBitsPerSecond, 24_000_000)
+  assert.deepEqual(ui.recorderStarts, [500])
+  const first = new Blob(["first"])
+  const second = new Blob(["second"])
+  ui.emit(first)
+  ui.emit(second)
+  await wait()
+  assert.deepEqual(ui.requests.filter(request => request.url.endsWith("/data"))
+    .map(request => request.options.body), [first, second])
+  await ui.tick()
+  assert.match(ui.controls("status").textContent, /Kodi is offline/)
+  assert.match(ui.controls("bitrate").textContent, /17\.5/)
+  assert.match(ui.controls("measured-fps").textContent, /59\.97/)
+  assert.match(ui.controls("video-format").textContent, /1920 × 1018/)
+  assert.equal(ui.controls("frame-count").textContent, "120 / 1")
+  assert.equal(ui.controls("delivery-errors").textContent, "0 / 0")
+  const body = ui.requests.find(request => request.url === "/api/session")?.options.body
+  assert.ok(typeof body === "string")
+  const configured: unknown = JSON.parse(body)
+  assert.ok(configured && typeof configured === "object" && "kodiPort" in configured && "segmentSeconds" in configured)
+  assert.equal(configured.kodiPort, 9090)
+  assert.equal(configured.segmentSeconds, 1.8)
+  assert.equal(ui.controls("play").disabled, false)
+  await ui.controls("play").click()
+  assert.match(ui.controls("status").textContent, /Playing/)
+  await wait()
+  assert.match(ui.controls("kodi-video").textContent, /59\.940 FPS/)
+  assert.equal(ui.controls("kodi-drops").textContent, "Unavailable")
+  assert.equal(ui.controls("destination").textContent, "127.0.0.1:9090")
+  await ui.controls("stop").click()
+  assert.equal(ui.stoppedTracks, 2)
+  assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
+  assert.equal(ui.controls("kodi-position").textContent, "—")
+  assert.equal(ui.controls("kodi-video").textContent, "—")
+  assert.match(ui.controls("status").textContent, /Capture stopped.*Last measured: 1920 × 1018/)
+})
+
+test("Start requests tab audio before it creates a streaming session", async () => {
+  const ui = page({ includeAudio: false })
+  await wait()
+  await ui.controls("start").click()
+  assert.match(ui.controls("status").textContent, /tab audio/i)
+  assert.equal(ui.stoppedTracks, 1)
+  assert.equal(ui.requests.filter(request => request.url === "/api/session").length, 0)
+})
+
+test("Turning off tab audio still starts a video capture", async () => {
+  const ui = page({ includeAudio: false })
+  await wait()
+  ui.controls("send-audio").checked = false
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions[0].audio, false)
+  assert.equal(ui.recorderOptions[0].audioBitsPerSecond, undefined)
+  assert.deepEqual(ui.recorderStarts, [500])
+})
+
+test("An older running server shows the restart action", async () => {
+  const ui = page({ legacyServer: true })
+  await wait()
+  assert.match(ui.controls("status").textContent, /Restart the local server/)
+  assert.equal(ui.controls("start").disabled, true)
+})
+
+async function chooseWindow(ui: ReturnType<typeof page>, { width = 1920, height = 1080, url = "https://example.com/watch" } = {}) {
+  ui.controls("source-new").checked = true
+  await ui.controls("source-new").fire("change")
+  assert.equal(ui.controls("start").disabled, true)
+  ui.controls("window-url").value = url
+  ui.controls("max-width").value = String(width)
+  ui.controls("max-height").value = String(height)
+  await ui.controls("open-window").click()
+}
+
+test("New Window opens without a URL and can navigate in the popup", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui, { url: "" })
+  assert.equal(ui.openRequests[0]?.url, "about:blank")
+  assert.deepEqual(ui.navigations, [])
+  assert.equal(ui.controls("start").disabled, false)
+  ui.popupAddress.value = "example.test/watch"
+  await ui.submitPopup()
+  assert.deepEqual(ui.navigations, ["https://example.test/watch"])
+})
+
+test("A URL without a scheme is saved and opened over HTTPS", async () => {
+  const preferences: Record<string, unknown> = {}
+  const ui = page({ preferences })
+  await wait()
+  const address = "  example.test:8443/watch  "
+  ui.controls("window-url").value = address
+  await ui.controls("window-url").fire("input")
+  await chooseWindow(ui, { url: address })
+  assert.equal(preferences["window-url"], "https://example.test:8443/watch")
+  assert.deepEqual(ui.navigations, ["https://example.test:8443/watch"])
+})
+
+test("New Window rejects unsupported schemes", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui, { url: "ftp://example.test" })
+  assert.match(ui.controls("status").textContent, /HTTP or HTTPS/)
+  assert.deepEqual(ui.openRequests, [])
+})
+
+test("New Window uses Capture settings on a 1× screen", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui, { width: 1366, height: 768 })
+  assert.equal(ui.controls("window-fields").hidden, false)
+  assert.equal(ui.controls("max-width").disabled, false)
+  assert.equal(ui.controls("max-height").disabled, false)
+  assert.deepEqual(ui.openRequests, [{ url: "about:blank", target: "_blank", features: "popup,width=1366,height=825" }])
+  assert.deepEqual(ui.navigations, ["https://example.com/watch"])
+  assert.equal(ui.captureOptions.length, 0)
+  assert.equal(ui.controls("start").disabled, false)
+  ui.setFrameSize(1366, 768)
+  await ui.controls("start").click()
+  assert.equal("width" in ui.captureOptions[0].video, false)
+  assert.equal("height" in ui.captureOptions[0].video, false)
+  assert.equal(ui.recorderStarts.length, 1)
+  assert.equal(ui.requests.some(request => request.url === "/api/kodi-display"), false)
+})
+
+test("Kodi matching blocks Open Window until the destination reports its mode", async () => {
+  let reportDisplay!: (mode: DisplayMode) => void
+  const pendingMode = new Promise<DisplayMode>(resolve => { reportDisplay = resolve })
+  const preferences: Record<string, unknown> = { source: "new" }
+  const ui = page({ preferences, displayScale: 2, readDisplay: () => pendingMode })
+  await wait()
+  ui.controls("match-kodi-display").checked = true
+  await ui.controls("match-kodi-display").fire("input")
+  const lookups = () => ui.requests.filter(request => request.url === "/api/kodi-display")
+  assert.equal(preferences["match-kodi-display"], true)
+  assert.equal(lookups().length, 1)
+  assert.equal(ui.controls("open-window").disabled, true)
+  await ui.controls("open-window").click()
+  assert.equal(ui.openRequests.length, 0)
+
+  reportDisplay({ width: 1600, height: 900, fps: 59.94006 })
+  await wait()
+  assert.equal(ui.controls("open-window").disabled, false)
+  assert.match(ui.controls("kodi-display-mode").textContent, /1600 × 900.*59\.94 Hz/)
+  await ui.controls("open-window").click()
+  assert.equal(ui.openRequests[0]?.features, "popup,width=800,height=507")
+  ui.setFrameSize(1600, 900)
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions[0]?.video.frameRate.ideal, 59.94006)
+  assert.equal(ui.captureOptions[0]?.video.frameRate.max, 59.94006)
+  assert.equal(lookups().length, 1)
+})
+
+test("A failed Kodi lookup keeps Open Window disabled until a successful retry", async () => {
+  let available = false
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async () => available ? { width: 1920, height: 1080, fps: 59.94006 } : null,
+  })
+  await wait()
+  assert.match(ui.controls("kodi-display-mode").textContent, /Kodi did not answer/)
+  assert.equal(ui.controls("open-window").disabled, true)
+  assert.equal(ui.controls("retry-kodi-display").hidden, false)
+  available = true
+  await ui.controls("retry-kodi-display").click()
+  await wait()
+  assert.equal(ui.controls("retry-kodi-display").hidden, true)
+  assert.equal(ui.controls("open-window").disabled, false)
+})
+
+test("Editing Kodi invalidates an opened window and requeries only when the edit is committed", async () => {
+  const destinations: number[] = []
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async ({ kodiPort }) => {
+      destinations.push(kodiPort)
+      return { width: 1920, height: 1080, fps: 60 }
+    },
+  })
+  await wait()
+  await ui.controls("open-window").click()
+  assert.equal(ui.controls("start").disabled, false)
+  ui.controls("kodi-port").value = "9190"
+  await ui.controls("kodi-port").fire("input")
+  assert.equal(ui.controls("open-window").disabled, true)
+  assert.equal(ui.controls("start").disabled, true)
+  assert.deepEqual(destinations, [9090])
+  await ui.controls("kodi-port").fire("change")
+  await wait()
+  assert.deepEqual(destinations, [9090, 9190])
+  assert.equal(ui.controls("open-window").disabled, false)
+  assert.equal(ui.controls("start").disabled, true)
+})
+
+test("A late Kodi response cannot replace the display mode of the new destination", async () => {
+  let finishOldLookup!: (mode: DisplayMode) => void
+  const oldMode = new Promise<DisplayMode>(resolve => { finishOldLookup = resolve })
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async ({ kodiPort }) => kodiPort === 9090 ? oldMode : { width: 1280, height: 720, fps: 50 },
+  })
+  await wait()
+  ui.controls("kodi-port").value = "9190"
+  await ui.controls("kodi-port").fire("input")
+  await ui.controls("kodi-port").fire("change")
+  await wait()
+  finishOldLookup({ width: 1920, height: 1080, fps: 59.94006 })
+  await wait()
+  assert.match(ui.controls("kodi-display-mode").textContent, /1280 × 720.*50 Hz/)
+  await ui.controls("open-window").click()
+  assert.equal(ui.openRequests[0]?.features, "popup,width=1280,height=777")
+})
+
+test("A second Open Window waits for the current Kodi mode", async () => {
+  let answerNextLookup!: (mode: DisplayMode) => void
+  const secondMode = new Promise<DisplayMode>(resolve => { answerNextLookup = resolve })
+  let lookups = 0
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async () => ++lookups === 1 ? { width: 1920, height: 1080, fps: 60 } : secondMode,
+  })
+  await wait()
+  await ui.controls("open-window").click()
+  ui.controls("window-url").value = "https://example.test/another-tab"
+  await ui.controls("window-url").fire("input")
+  const reopen = ui.controls("open-window").click()
+  await wait()
+  assert.equal(lookups, 2)
+  assert.equal(ui.controls("open-window").disabled, true)
+  assert.equal(ui.openRequests.length, 1)
+  answerNextLookup({ width: 1280, height: 720, fps: 50 })
+  await reopen
+  assert.equal(ui.openRequests[1]?.features, "popup,width=1280,height=777")
+})
+
+test("The first Open Window refreshes an older Kodi mode before sizing the popup", async () => {
+  let mode = { width: 1920, height: 1080, fps: 60 }
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async () => mode,
+  })
+  await wait()
+  mode = { width: 1280, height: 720, fps: 50 }
+  ui.advanceTime(60_000)
+
+  await ui.controls("open-window").click()
+  assert.equal(ui.openRequests[0]?.features, "popup,width=1280,height=777")
+})
+
+test("A Kodi refresh that outlasts Chrome's click makes the mode ready for a fresh click", async () => {
+  let answerNextLookup!: (mode: DisplayMode) => void
+  const secondMode = new Promise<DisplayMode>(resolve => { answerNextLookup = resolve })
+  let lookups = 0
+  const ui = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async () => ++lookups === 1 ? { width: 1920, height: 1080, fps: 60 } : secondMode,
+  })
+  await wait()
+  await ui.controls("open-window").click()
+  const reopen = ui.controls("open-window").click()
+  await wait()
+  ui.setUserActivation(false)
+  answerNextLookup({ width: 1280, height: 720, fps: 50 })
+  await reopen
+  assert.equal(ui.openRequests.length, 1)
+  assert.equal(ui.controls("open-window").disabled, false)
+  ui.setUserActivation(true)
+  await ui.controls("open-window").click()
+  assert.equal(lookups, 2)
+  assert.equal(ui.openRequests[1]?.features, "popup,width=1280,height=777")
+})
+
+test("New Window makes room for Chrome's sharing bar on a 2× screen", async () => {
+  const ui = page({ devicePixelRatio: 2, displayScale: 2 })
+  await wait()
+  await chooseWindow(ui)
+  assert.equal(ui.openRequests[0]?.features, "popup,width=960,height=597")
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 1)
+})
+
+test("New Window uses the display scale even when Tab to Kodi is zoomed", async () => {
+  for (const displayScale of [1, 2]) {
+    const ui = page({ displayScale, devicePixelRatio: displayScale * 1.5 })
+    await wait()
+    await chooseWindow(ui)
+    assert.equal(ui.openRequests[0]?.features, `popup,width=${1920 / displayScale},height=${1080 / displayScale + 57}`)
+    const request = ui.requests.find(request => request.url === "/api/display-scale")
+    assert.equal(request?.options.method, "POST")
+    assert.deepEqual(JSON.parse(String(request?.options.body)), { x: -1599, y: 25 })
+  }
+})
+
+test("Changing capture dimensions requires reopening the window", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui)
+  assert.equal(ui.controls("start").disabled, false)
+  ui.controls("max-width").value = "1600"
+  await ui.controls("max-width").fire("input")
+  assert.equal(ui.controls("start").disabled, true)
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 0)
+  await ui.controls("open-window").click()
+  assert.equal(ui.controls("start").disabled, false)
+})
+
+test("New Window checks the capture dimensions before opening", async () => {
+  const ui = page()
+  await wait()
+  ui.controls("max-width").setCustomValidity("Invalid width")
+  await chooseWindow(ui, { width: 100 })
+  assert.deepEqual(ui.openRequests, [])
+  assert.equal(ui.controls("start").disabled, true)
+})
+
+test("New Window rejects a mismatched frame before creating a stream", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui)
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*1920 × 1018/)
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.recorderOptions.length, 0)
+  assert.equal(ui.requests.filter(request => request.url === "/api/session").length, 0)
+})
+
+test("New Window ignores the provisional screen size until a matching frame arrives", async () => {
+  const ui = page({ deliversVideo: false })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(3200, 1800)
+  const start = ui.controls("start").click()
+  await wait()
+  ui.deliverFrame(1920, 966)
+  await wait()
+  assert.equal(ui.recorderStarts.length, 0)
+  ui.setFrameSize(1920, 1080)
+  ui.deliverFrame(1920, 1080)
+  await start
+  assert.equal(ui.recorderStarts.length, 1)
+  assert.equal(ui.previewAttached(), false)
+})
+
+test("New Window releases the tracks if sharing ends before a frame arrives", async () => {
+  const ui = page({ deliversVideo: false })
+  await wait()
+  await chooseWindow(ui)
+  const start = ui.controls("start").click()
+  await wait()
+  ui.endSharing()
+  await start
+  assert.match(ui.controls("status").textContent, /sharing ended/i)
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.previewAttached(), false)
+  assert.equal(ui.controls("start").disabled, false)
+})
+
+test("New Window releases the capture when Chrome never delivers a frame", async () => {
+  const ui = page({ deliversVideo: false })
+  await wait()
+  await chooseWindow(ui)
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.match(ui.controls("status").textContent, /no video frame/i)
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.previewAttached(), false)
+})
+
+test("New Window on macOS requests the target and checks native source pixels", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, displayScale: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions[0].video.width?.ideal, 1920)
+  assert.equal(ui.captureOptions[0].video.height?.ideal, 1080)
+  assert.equal(ui.recorderStarts.length, 1)
+})
+
+test("New Window requests an unscaled video track when native size reporting is unavailable", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/135.0.0.0" })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions[0]?.video.resizeMode, "none")
+  assert.equal(ui.recorderStarts.length, 1)
+})
+
+test("A large macOS tab is rejected even when Chrome returns a frame of the requested size", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, displayScale: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(2560, 1440)
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*2560 × 1440/)
+  assert.equal(ui.requests.some(request => request.url === "/api/session"), false)
+})
+
+test("A change in native tab pixels stops capture even if the frame size is unchanged", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, displayScale: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+  ui.setNativeSize(2880, 1620)
+  ui.emit(new Blob(["resized"]))
+  await wait()
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*2880 × 1620/)
+  assert.equal(ui.requests.some(request => request.url.endsWith("/data")), false)
+  assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
+})
+
+for (const [width, height] of [[1280, 720], [1920, 1080], [2560, 1440]]) {
+  test(`New Window keeps recording when ${width} × ${height} loses exactly two rows`, async () => {
+    const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, supportsAvc3: true })
+    await wait()
+    await chooseWindow(ui, { width, height })
+    ui.setFrameSize(width, height)
+    ui.setNativeSize(width, height)
+    await ui.controls("start").click()
+
+    ui.setNativeSize(width, height - 2)
+    ui.setFrameSize(width, height - 2)
+    ui.emit(new Blob(["two rows shorter"]))
+    await wait()
+    assert.equal(ui.requests.filter(request => request.url.endsWith("/data")).length, 1)
+
+    ui.setFrameSize(width, height)
+    ui.setNativeSize(width, height)
+    ui.emit(new Blob(["original height"]))
+    await wait()
+    assert.equal(ui.requests.filter(request => request.url.endsWith("/data")).length, 2)
+    assert.equal(ui.requests.some(request => request.url.endsWith("/stop")), false)
+  })
+}
+
+for (const [width, height] of [[1918, 1078], [1920, 1076], [1920, 1079], [1920, 1082]]) {
+  test(`New Window still rejects a ${width} × ${height} frame during a 1920 × 1080 capture`, async () => {
+    const ui = page({ supportsAvc3: true })
+    await wait()
+    await chooseWindow(ui)
+    ui.setFrameSize(1920, 1080)
+    await ui.controls("start").click()
+
+    ui.setFrameSize(width, height)
+    ui.emit(new Blob(["wrong dimensions"]))
+    await wait()
+    assert.equal(ui.requests.some(request => request.url.endsWith("/data")), false)
+    assert.match(ui.controls("status").textContent, new RegExp(`Capture stopped.*${width} × ${height}`))
+  })
+}
+
+test("New Window keeps exact dimensions when recording with AVC1", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.match(ui.recorderOptions[0].mimeType ?? "", /avc1/)
+
+  ui.setFrameSize(1920, 1078)
+  ui.emit(new Blob(["two rows shorter"]))
+  await wait()
+  assert.equal(ui.requests.some(request => request.url.endsWith("/data")), false)
+  assert.match(ui.controls("status").textContent, /Capture stopped.*1920 × 1078/)
+})
+
+test("New Window starts AVC3 at the Kodi width with two fewer rows", async () => {
+  const ui = page({
+    userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, supportsAvc3: true,
+    preferences: { source: "new", "match-kodi-display": true },
+  })
+  await wait()
+  await ui.controls("open-window").click()
+  ui.setFrameSize(1920, 1078)
+  ui.setNativeSize(1920, 1078)
+
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.equal(ui.recorderStarts.length, 1)
+  ui.emit(new Blob(["first chunk"]))
+  await wait()
+  assert.ok(ui.requests.some(request => request.url.endsWith("/data")))
+})
+
+test("New Window requires exact source and frame dimensions at AVC1 startup", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1078)
+  ui.setNativeSize(1920, 1078)
+
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*1920 × 1078/)
+  assert.equal(ui.recorderStarts.length, 0)
+})
+
+test("New Window rejects four missing rows at AVC3 startup", async () => {
+  const ui = page({ supportsAvc3: true })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1076)
+
+  const start = ui.controls("start").click()
+  await wait()
+  ui.expireFrameWait()
+  await start
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*1920 × 1076/)
+  assert.equal(ui.requests.some(request => request.url === "/api/session"), false)
+})
+
+test("A two-row loss in the frame does not allow an oversized native tab", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, supportsAvc3: true })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+
+  ui.setFrameSize(1920, 1078)
+  ui.setNativeSize(2560, 1440)
+  ui.emit(new Blob(["oversized tab"]))
+  await wait()
+  assert.equal(ui.requests.some(request => request.url.endsWith("/data")), false)
+  assert.match(ui.controls("status").textContent, /Capture stopped.*2560 × 1440/)
+})
+
+test("New Window validates the size again after the server creates the session", async () => {
+  let finishSession!: () => void
+  const pendingSession = new Promise<void>(resolve => { finishSession = resolve })
+  const ui = page({ createSession: () => pendingSession })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  const start = ui.controls("start").click()
+  await wait()
+  assert.ok(ui.requests.some(request => request.url === "/api/session"))
+  ui.setFrameSize(1600, 900)
+  finishSession()
+  await start
+  assert.equal(ui.recorderStarts.length, 0)
+  assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
+})
+
+test("New Window starts if AVC3 loses two rows while the session is being created", async () => {
+  let finishSession!: () => void
+  const pendingSession = new Promise<void>(resolve => { finishSession = resolve })
+  const ui = page({ supportsAvc3: true, createSession: () => pendingSession })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  const start = ui.controls("start").click()
+  await wait()
+  assert.ok(ui.requests.some(request => request.url === "/api/session"))
+  ui.setFrameSize(1920, 1078)
+  finishSession()
+  await start
+  assert.equal(ui.recorderStarts.length, 1)
+  assert.equal(ui.requests.some(request => request.url.endsWith("/stop")), false)
+})
+
+test("A temporary native resize stops recording before the next chunk", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+  ui.setNativeSize(2880, 1620)
+  ui.setNativeSize(1920, 1080)
+  ui.emit(new Blob(["resized then restored"]))
+  await wait()
+  assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
+  assert.equal(ui.requests.some(request => request.url.endsWith("/data")), false)
+})
+
+test("Recording prefers AVC3 when Chrome supports both H.264 sample formats", async () => {
+  const ui = page({ supportsAvc3: true })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.recorderOptions[0]?.mimeType, "video/mp4;codecs=avc3,mp4a.40.2")
+})
+
+test("New Window stops sending if its dimensions change during capture", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  ui.setFrameSize(1600, 900)
+  ui.emit(new Blob(["resized"]))
+  await wait()
+  assert.match(ui.controls("status").textContent, /1920 × 1080.*1600 × 900/)
+  assert.equal(ui.requests.filter(request => request.url.endsWith("/data")).length, 0)
+  assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
+})
+
+test("A resize stop identifies the last measurement and clears live capture stats", async () => {
+  const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2 })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.match(ui.controls("captured-video").textContent, /1920 × 1080/)
+
+  ui.setFrameSize(1920, 1076)
+  ui.setNativeSize(1920, 1076)
+  await wait()
+  assert.match(ui.controls("status").textContent, /Capture stopped.*1920 × 1080.*Last measured: 1920 × 1076.*Click Start to measure again/)
+  assert.equal(ui.controls("captured-video").textContent, "—")
+  assert.equal(ui.controls("captured-audio").textContent, "—")
+  assert.equal(ui.controls("local-audio").textContent, "Capture released")
+
+  ui.setFrameSize(1920, 1080)
+  ui.setNativeSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 2)
+  assert.match(ui.controls("captured-video").textContent, /1920 × 1080/)
+  assert.doesNotMatch(ui.controls("status").textContent, /1076/)
+})
+
+test("A stop request failure preserves the measurement that stopped capture", async () => {
+  const ui = page({ stopFailure: "The server could not release the session." })
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  ui.setFrameSize(1600, 900)
+  ui.emit(new Blob(["resized"]))
+  await wait()
+  assert.match(ui.controls("status").textContent, /Last measured: 1600 × 900.*server could not release/)
+})
+
+test("Ending Chrome sharing reports the last measured frame after release", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+
+  ui.endSharing()
+  await wait()
+  assert.match(ui.controls("status").textContent, /Tab sharing ended.*Last measured: 1920 × 1080/)
+  assert.equal(ui.controls("captured-video").textContent, "—")
+})
+
+test("A blocked New Window cannot start a capture", async () => {
+  const ui = page({ popupBlocked: true })
+  await wait()
+  await chooseWindow(ui)
+  assert.match(ui.controls("status").textContent, /pop-up/i)
+  assert.equal(ui.controls("start").disabled, true)
+  assert.equal(ui.captureOptions.length, 0)
+})

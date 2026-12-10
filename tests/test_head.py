@@ -1,0 +1,287 @@
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from hls import HlsBuffer
+from kodi import Kodi
+from tab_to_kodi import AppServer, Handler
+
+
+class MemoryConnection:
+    def __init__(self, path, method="HEAD", headers="Host: localhost\r\n", body=b"", on_body=None):
+        self.input = io.BytesIO(f"{method} {path} HTTP/1.1\r\n{headers}\r\n".encode() + body)
+        self.output = bytearray()
+        self.on_body = on_body
+
+    def settimeout(self, _):
+        pass
+
+    def makefile(self, mode, buffering):
+        return self.input
+
+    def sendall(self, data):
+        if self.output and self.on_body is not None:
+            self.on_body()
+        self.output.extend(data)
+
+
+class MemoryAppServer(AppServer):
+    def server_bind(self):
+        self.server_port = self.server_address[1]
+
+    def server_activate(self):
+        pass
+
+
+class PreferencesTest(unittest.TestCase):
+    def setUp(self):
+        self.revision = 0
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "Tab to Kodi" / "settings.json"
+
+    def server(self):
+        server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000, self.path)
+        self.addCleanup(server.server_close)
+        return server
+
+    def request(self, server, method, values=None, origin="http://localhost:8090", peer="127.0.0.1", revision=None):
+        if values is not None:
+            self.revision += 1
+            data = {"editor": "70836c2e-3671-4231-9713-74faa387efc9", "revision": revision or self.revision,
+                    "preferences": values}
+            body = json.dumps(data).encode()
+        else:
+            body = b""
+        headers = f"Host: localhost:8090\r\nOrigin: {origin}\r\nContent-Length: {len(body)}\r\n"
+        connection = MemoryConnection("/api/settings", method, headers, body)
+        Handler(connection, (peer, 0), server)
+        head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
+        return int(head.split()[1]), json.loads(body) if body else None
+
+    def test_out_of_order_edits_keep_the_latest_value_of_each_field(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "POST", {"fps": 30}, revision=2)[0], 204)
+        self.assertEqual(self.request(server, "POST", {"fps": 25, "video-mbps": 24}, revision=1)[0], 204)
+        self.assertEqual(self.request(server, "GET")[1]["preferences"], {"fps": 30, "video-mbps": 24})
+
+    def test_saves_edited_preferences_across_server_restart_without_a_capture(self):
+        server = self.server()
+        first = {
+            "kodi-host": "192.0.2.7", "kodi-port": 9091, "video-mbps": 24.5,
+            "send-audio": False, "start-buffer": 7.5, "source": "new", "match-kodi-display": True,
+            "window-url": "https://example.test/video", "window-resolution": "1280x720",
+        }
+        self.assertEqual(self.request(server, "POST", first), (204, None))
+        self.assertEqual(self.request(server, "POST", {"fps": 59.94006}), (204, None))
+        server.server_close()
+        status, response = self.request(self.server(), "GET")
+        self.assertEqual(status, 200)
+        self.assertEqual(response["preferences"], {**first, "fps": 59.94006})
+        self.assertEqual(response["videoBitsPerSecond"], 20_000_000)
+
+    def test_rejects_invalid_values_without_overwriting_saved_preferences(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "GET")[1].get("preferences"), {})
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.request(server, "POST", {"fps": 25})[0], 204)
+        self.assertEqual(self.request(server, "POST", {"fps": 30, "kodi-port": 0})[0], 400)
+        self.assertEqual(self.request(server, "GET")[1]["preferences"], {"fps": 25})
+
+    def test_preferences_are_only_accessible_to_the_local_page(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "POST", {"fps": 25}, origin="https://example.test")[0], 403)
+        self.assertEqual(self.request(server, "GET", peer="192.0.2.1")[0], 403)
+        self.assertFalse(self.path.exists())
+
+
+class KodiDisplayTest(unittest.TestCase):
+    def request(self, mode, origin="http://localhost:8090"):
+        server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
+        self.addCleanup(server.server_close)
+        body = json.dumps({"kodiHost": "192.0.2.42", "kodiPort": 9190}).encode()
+        headers = f"Host: localhost:8090\r\nOrigin: {origin}\r\nContent-Length: {len(body)}\r\n"
+        connection = MemoryConnection("/api/kodi-display", "POST", headers, body)
+        with patch("socket.create_connection") as connect:
+            tcp = connect.return_value.__enter__.return_value
+            tcp.recv.return_value = json.dumps({"id": 1, "result": {"System.ScreenMode": mode}}).encode()
+            Handler(connection, ("127.0.0.1", 0), server)
+        head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
+        return int(head.split()[1]), json.loads(body), connect
+
+    def test_looks_up_the_requested_destination(self):
+        status, response, connect = self.request("1920x1080 @ 59.940060 - Full Screen")
+        self.assertEqual((status, response), (200, {"width": 1920, "height": 1080, "fps": 59.94006}))
+        connect.assert_called_once_with(("192.0.2.42", 9190), timeout=3)
+
+    def test_rejects_an_unsupported_output_mode(self):
+        status, response, _ = self.request("3840x2160 @ 60 - Full Screen")
+        self.assertEqual(status, 422)
+        self.assertIn("3840 × 2160", response["error"])
+
+    def test_accepts_rounding_noise_in_a_sixty_hertz_mode(self):
+        status, response, _ = self.request("1920x1080 @ 60.000004 - Full Screen")
+        self.assertEqual((status, response), (200, {"width": 1920, "height": 1080, "fps": 60}))
+
+    def test_rejects_a_foreign_origin_before_connecting(self):
+        status, _, connect = self.request("", origin="https://example.test")
+        self.assertEqual(status, 403)
+        connect.assert_not_called()
+
+
+class DisplayScaleTest(unittest.TestCase):
+    def request(self, coordinates, origin="http://localhost:8090"):
+        server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
+        self.addCleanup(server.server_close)
+        body = json.dumps(coordinates).encode()
+        headers = f"Host: localhost:8090\r\nOrigin: {origin}\r\nContent-Length: {len(body)}\r\n"
+        connection = MemoryConnection("/api/display-scale", "POST", headers, body)
+        Handler(connection, ("127.0.0.1", 0), server)
+        head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
+        return int(head.split()[1]), json.loads(body)
+
+    def test_reads_scale_for_the_requested_display(self):
+        with patch("tab_to_kodi.display_scale_at", return_value=2) as display_scale:
+            self.assertEqual(self.request({"x": -1599, "y": 25}), (200, {"scale": 2}))
+            display_scale.assert_called_once_with(-1599, 25)
+
+    def test_rejects_an_invalid_position_and_a_foreign_origin(self):
+        self.assertEqual(self.request({"x": "0", "y": 25})[0], 400)
+        self.assertEqual(self.request({"x": 1, "y": 25}, origin="https://example.test")[0], 403)
+
+
+class HlsUploadTest(unittest.TestCase):
+    def setUp(self):
+        self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
+        self.addCleanup(self.server.server_close)
+        with patch("pipeline.subprocess.Popen") as popen:
+            popen.return_value.poll.return_value = 0
+            self.stream = self.server.sessions.start({"playlistSize": 3, "startBufferSeconds": 3})
+        self.ffmpeg_env = popen.call_args.kwargs.get("env", {})
+        self.path = self.stream.playlist_path.rsplit("/", 1)[0] + "/"
+
+    def request(self, method, name, headers="", body=b"", peer="127.0.0.1", on_body=None):
+        connection = MemoryConnection(self.path + name, method, "Host: localhost:8090\r\n" + headers, body, on_body)
+        Handler(connection, (peer, 0), self.server)
+        head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
+        return int(head.split()[1]), head, body
+
+    def put(self, name, body):
+        status, _, _ = self.request("PUT", name, f"Content-Length: {len(body)}\r\n", body)
+        self.assertEqual(status, 204)
+
+    def playlist(self, first, last):
+        lines = ["#EXTM3U", f"#EXT-X-MEDIA-SEQUENCE:{first}"]
+        for number in range(first, last + 1):
+            lines.extend(("#EXTINF:1.8,", f"segment-{number:06d}.ts"))
+        return ("\n".join(lines) + "\n").encode()
+
+    def test_head_returns_hls_metadata_without_the_playlist_body(self):
+        playlist = self.playlist(1, 1)
+        self.put("segment-000001.ts", b"media")
+        self.put("tab.m3u8", playlist)
+        status, head, body = self.request("HEAD", "tab.m3u8")
+        self.assertEqual(status, 200)
+        self.assertIn(f"Content-Length: {len(playlist)}".encode(), head)
+        self.assertEqual(body, b"")
+
+    def test_kodi_can_read_multiple_hls_objects_on_one_connection(self):
+        playlist = self.playlist(1, 1)
+        self.put("segment-000001.ts", b"media")
+        self.put("tab.m3u8", playlist)
+        second_request = f"GET {self.path}segment-000001.ts HTTP/1.1\r\nHost: localhost:8090\r\nConnection: close\r\n\r\n"
+        connection = MemoryConnection(self.path + "tab.m3u8", "GET", body=second_request.encode())
+        Handler(connection, ("127.0.0.1", 0), self.server)
+        first_head, responses = bytes(connection.output).split(b"\r\n\r\n", 1)
+        self.assertIn(f"Content-Length: {len(playlist)}".encode(), first_head)
+        self.assertEqual(responses[:len(playlist)], playlist)
+        self.assertTrue(responses[len(playlist):].startswith(b"HTTP/1.1 200 "))
+        self.assertTrue(responses.endswith(b"\r\n\r\nmedia"))
+
+    def test_hls_connection_closes_if_the_request_body_is_unread(self):
+        self.put("segment-000001.ts", b"media")
+        next_request = f"GET {self.path}segment-000001.ts HTTP/1.1\r\nHost: localhost:8090\r\n\r\n".encode()
+        headers = f"Host: localhost:8090\r\nContent-Length: {len(next_request)}\r\n"
+        connection = MemoryConnection(self.path + "segment-000001.ts", "GET", headers, next_request)
+        Handler(connection, ("127.0.0.1", 0), self.server)
+        head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
+        self.assertIn(b"Connection: close", head)
+        self.assertEqual(body, b"media")
+
+    def test_publishes_only_after_a_complete_chunked_segment(self):
+        playlist = self.playlist(1, 1)
+        self.put("tab.m3u8", playlist)
+        self.assertEqual(self.request("GET", "tab.m3u8")[0], 404)
+        with self.stream.hls.window() as window:
+            self.assertEqual(window, ((), None))
+        name = "segment-000001.ts"
+        headers = "Transfer-Encoding: chunked\r\n"
+        self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\nc")[0], 400)
+        self.assertEqual(self.request("GET", name)[0], 404)
+        self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n")[0], 204)
+        self.assertEqual(self.request("GET", name)[2], b"abcde")
+        self.assertEqual(self.request("GET", "tab.m3u8")[2], playlist)
+        with self.stream.hls.window() as ((segment,), data):
+            self.assertEqual((segment.name, segment.seconds, segment.size, data), (name, 1.8, 5, b"abcde"))
+
+    def test_retains_four_previous_segments_and_ignores_an_outdated_playlist(self):
+        for number in range(1, 10):
+            self.put(f"segment-{number:06d}.ts", b"media")
+            self.put("tab.m3u8", self.playlist(max(1, number - 2), number))
+        self.put("tab.m3u8", self.playlist(6, 8))
+        self.assertEqual(self.request("GET", "tab.m3u8")[2], self.playlist(7, 9))
+        self.assertEqual(self.request("GET", "segment-000002.ts")[0], 404)
+        self.assertEqual(self.request("GET", "segment-000003.ts")[2], b"media")
+        self.server.sessions.stop(self.stream.id)
+        self.assertEqual(self.request("GET", "segment-000009.ts")[0], 404)
+
+    def test_rejects_uploads_from_a_lan_peer(self):
+        status, _, _ = self.request("PUT", "segment-000001.ts", "Content-Length: 1\r\n", b"a", peer="192.0.2.1")
+        self.assertEqual(status, 403)
+
+    def test_ffmpeg_sends_loopback_uploads_directly(self):
+        self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))
+
+    def test_caps_media_bytes(self):
+        self.stream.hls = HlsBuffer(3, max_media_bytes=5)
+        self.put("segment-000001.ts", b"1234")
+        status, _, _ = self.request("PUT", "segment-000002.ts", "Transfer-Encoding: chunked\r\n", b"2\r\n56\r\n0\r\n\r\n")
+        self.assertEqual(status, 413)
+        self.assertIn("memory limit", self.stream.status()["error"])
+        self.assertEqual(self.request("GET", "segment-000001.ts")[2], b"1234")
+        self.assertEqual(self.request("GET", "segment-000002.ts")[0], 404)
+
+    def test_reclaims_unlisted_segments_before_reaching_the_byte_limit(self):
+        self.stream.hls = HlsBuffer(3, max_media_bytes=20)
+        for number in range(1, 8):
+            name = f"segment-{number:06d}.ts"
+            headers = "Transfer-Encoding: chunked\r\n"
+            self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n")[0], 204)
+            self.put("tab.m3u8", self.playlist(max(1, number - 2), number))
+        self.assertEqual(self.request("GET", "tab.m3u8")[2], self.playlist(5, 7))
+        self.assertEqual(self.request("GET", "segment-000003.ts")[0], 404)
+        self.assertEqual(self.request("GET", "segment-000004.ts")[2], b"abcde")
+
+    def test_counts_an_evicted_segment_until_its_response_finishes(self):
+        self.stream.hls = HlsBuffer(3, max_media_bytes=40)
+        for number in range(1, 8):
+            self.put(f"segment-{number:06d}.ts", b"media")
+            self.put("tab.m3u8", self.playlist(max(1, number - 2), number))
+
+        def while_sending():
+            self.put("segment-000008.ts", b"media")
+            self.put("tab.m3u8", self.playlist(6, 8))
+            self.assertEqual(self.request("GET", "segment-000001.ts")[0], 404)
+            status, _, _ = self.request("PUT", "segment-000009.ts", "Content-Length: 22\r\n", b"a" * 22)
+            self.assertEqual(status, 413)
+
+        self.assertEqual(self.request("GET", "segment-000001.ts", on_body=while_sending)[2], b"media")
+
+
+if __name__ == "__main__":
+    unittest.main()
