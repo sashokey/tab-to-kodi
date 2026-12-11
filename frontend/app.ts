@@ -62,11 +62,15 @@ for (const id of ["kodi-host", "kodi-port"] as const) {
 controls["retry-kodi-display"].addEventListener("click", SourceWindow.retryLookup)
 controls["window-url"].addEventListener("input", () => {
   SourceWindow.sourceChanged()
-  Preferences.saveSourceAddress()
+  Preferences.scheduleSourceAddress()
 })
+controls["window-url"].addEventListener("change", Preferences.flushSourceAddress)
 controls["open-window"].addEventListener("click", SourceWindow.openSourceWindow)
 controls.start.addEventListener("click", Capture.startCapture)
 controls.stop.addEventListener("click", () => Capture.stopCapture())
 controls.play.addEventListener("click", Capture.play)
-addEventListener("pagehide", () => Capture.stopCapture("Capture ended.", "normal", true))
+addEventListener("pagehide", () => {
+  Preferences.flushSourceAddress()
+  void Capture.stopCapture("Capture ended.", "normal", true)
+})
 initialize()

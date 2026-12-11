@@ -7,6 +7,8 @@ namespace Preferences {
   const failedPreferenceEdits = new Set<string>()
   let preferenceRevision = 0
   let unsavedStartBuffer = false
+  let addressTimer: number | undefined
+  const ADDRESS_SAVE_DELAY_MS = 300
 
   export async function savePreferences(preferences: PreferenceEdits) {
     if (!settings) return
@@ -43,7 +45,15 @@ namespace Preferences {
     void savePreferences(preferences)
   }
 
-  export function saveSourceAddress() {
+  export function scheduleSourceAddress() {
+    clearTimeout(addressTimer)
+    addressTimer = setTimeout(flushSourceAddress, ADDRESS_SAVE_DELAY_MS)
+  }
+
+  export function flushSourceAddress() {
+    if (addressTimer === undefined) return
+    clearTimeout(addressTimer)
+    addressTimer = undefined
     const input = controls["window-url"].value.trim()
     try {
       void savePreferences({ "window-url": input ? SourceWindow.sourceUrl(input).href : "" })

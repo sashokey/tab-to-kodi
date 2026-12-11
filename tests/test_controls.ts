@@ -102,7 +102,14 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
   const popupForm = new EventTarget()
   let frameSize = { width: 1920, height: 1018 }
   let nativeSize: typeof frameSize | undefined
-  let frameDeadline: Callback | undefined
+  let nextTimer = 0
+  const timers = new Map<number, Callback>()
+  const pageEvents = new Map<string, Callback>()
+  function runTimers() {
+    for (const [id, callback] of [...timers]) {
+      if (timers.delete(id)) void callback()
+    }
+  }
   let stoppedTracks = 0
   let playCount = 0
   let poll: Callback | undefined
@@ -257,9 +264,9 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
       return period
     },
     clearInterval() {},
-    setTimeout(callback: Callback) { frameDeadline = callback; return 1 },
-    clearTimeout() { frameDeadline = undefined },
-    addEventListener() {},
+    setTimeout(callback: Callback) { timers.set(++nextTimer, callback); return nextTimer },
+    clearTimeout(id: number) { timers.delete(id) },
+    addEventListener(name: string, callback: Callback) { pageEvents.set(name, callback) },
     AbortSignal,
     Blob,
   })
@@ -274,7 +281,8 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
     },
     deliverFrame,
     setUserActivation(active: boolean) { activation.isActive = active },
-    expireFrameWait: () => frameDeadline?.(),
+    expireFrameWait: runTimers, runTimers,
+    hide: () => pageEvents.get("pagehide")?.(),
     endSharing() {
       frameSize = { width: 0, height: 0 }
       videoEvents.dispatchEvent(new Event("ended"))
@@ -313,6 +321,7 @@ test("Edits are saved by the app and restored in a fresh page without starting a
   await ui.controls("max-width").fire("input")
   ui.controls("max-height").value = "720"
   await ui.controls("max-height").fire("input")
+  ui.runTimers()
   await wait()
 
   assert.equal(ui.requests.filter(request => request.url === "/api/session").length, 0)
@@ -360,12 +369,48 @@ test("Changing the playlist size saves a start buffer that becomes valid", async
   assert.deepEqual(preferences, { "segment-seconds": 1, "playlist-size": 4, "start-buffer": 3.5 })
 })
 
+test("Typing a source address saves only the finished URL", async () => {
+  const saved: unknown[] = []
+  const ui = page({ save: async edit => { saved.push(edit["window-url"]); return true } })
+  await wait()
+  const field = ui.controls("window-url")
+  for (const character of "https://example.test/video") {
+    field.value += character
+    await field.fire("input")
+  }
+  assert.equal(saved.length, 0)
+  ui.runTimers()
+  await wait()
+  assert.deepEqual(saved, ["https://example.test/video"])
+})
+
+test("Page hide flushes the latest URL once and drops invalid intermediate input", async () => {
+  const saved: unknown[] = []
+  const ui = page({ save: async edit => { saved.push(edit["window-url"]); return true } })
+  await wait()
+  const field = ui.controls("window-url")
+  for (const input of ["example", "https://"]) {
+    field.value = input
+    await field.fire("input")
+  }
+  ui.runTimers()
+  assert.deepEqual(saved, [])
+  field.value = "example.test/video"
+  await field.fire("input")
+  await ui.hide()
+  assert.deepEqual(saved, ["https://example.test/video"])
+  ui.runTimers()
+  assert.equal(saved.length, 1)
+  assert.equal(ui.requests.at(-1)?.options.keepalive, true)
+})
+
 test("Source URLs are saved in the form Chrome opens", async () => {
   const preferences: Record<string, unknown> = {}
   const ui = page({ preferences })
   await wait()
   ui.controls("window-url").value = "https:example.test/video"
   await ui.controls("window-url").fire("input")
+  ui.runTimers()
   await wait()
   assert.equal(preferences["window-url"], "https://example.test/video")
 })
@@ -509,6 +554,7 @@ test("A URL without a scheme is saved and opened over HTTPS", async () => {
   const address = "  example.test:8443/watch  "
   ui.controls("window-url").value = address
   await ui.controls("window-url").fire("input")
+  await ui.controls("window-url").fire("change")
   await chooseWindow(ui, { url: address })
   assert.equal(preferences["window-url"], "https://example.test:8443/watch")
   assert.deepEqual(ui.navigations, ["https://example.test:8443/watch"])
