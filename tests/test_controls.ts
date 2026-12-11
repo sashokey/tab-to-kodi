@@ -7,6 +7,17 @@ import * as vm from "node:vm"
 const defaults = JSON.parse(execFileSync("python3", ["-B", "tests/controls_config.py"], { encoding: "utf8" })) as Record<string, unknown>
 const pageMarkup = fs.readFileSync("backend/index.html", "utf8")
 const sourceFile = process.env.TAB_TO_KODI_WEB_JS
+const validations = new Map<string, { status: number; body: string }>()
+
+function preflight(input: string) {
+  let result = validations.get(input)
+  if (!result) {
+    const raw = execFileSync("python3", ["-B", "tests/controls_config.py", "check"], { input, encoding: "utf8" })
+    result = JSON.parse(raw) as { status: number; body: string }
+    validations.set(input, result)
+  }
+  return new Response(result.body || null, { status: result.status })
+}
 const wait = () => new Promise<void>(resolve => setImmediate(resolve))
 
 type Callback = () => Promise<void> | void
@@ -180,6 +191,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
         const mode = await readDisplay(JSON.parse(String(options.body)))
         return mode ? ok(mode) : new Response(JSON.stringify({ error: "Kodi did not answer." }), { status: 502 })
       }
+      case "/api/session/check": return preflight(String(options.body))
       case "/api/session":
         await createSession()
         return ok({ id: "capture" })
@@ -1106,6 +1118,17 @@ test("Only a temporary buffer refusal retries automatically on a ready poll", as
     await ui.tick()
     assert.equal(ui.requests.filter(request => request.url.endsWith("/play")).length, expected)
   }
+})
+
+test("Validate the exact session settings with the server before capture", async () => {
+  const ui = page()
+  await wait()
+  await ui.controls("start").click()
+  const check = ui.requests.find(request => request.url === "/api/session/check")
+  const create = ui.requests.find(request => request.url === "/api/session")
+  assert.ok(check && create)
+  assert.equal(check.options.body, create.options.body)
+  assert.ok(ui.requests.indexOf(check) < ui.requests.indexOf(create))
 })
 
 test("Reject an unaffordable HLS window before opening the capture picker", async () => {

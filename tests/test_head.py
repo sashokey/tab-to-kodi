@@ -444,7 +444,23 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "segment-000001.ts", on_body=while_sending)[2], b"media")
 
 
+def preflight(body):
+    with MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000) as app:
+        headers = f"Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: {len(body)}\r\n"
+        request = MemoryConnection("/api/session/check", "POST", headers, body)
+        Handler(request, ("127.0.0.1", 0), app)
+        head, data = request.output.split(b"\r\n\r\n", 1)
+        return json.dumps({"status": int(head.split()[1]), "body": data.decode()})
+
+
 class WindowTimingTest(unittest.TestCase):
+    def test_preflight_validates_the_destination_and_memory_without_starting_ffmpeg(self):
+        with patch("pipeline.subprocess.Popen") as process:
+            for options, status in (({}, 204), ({"kodiHost": "8.8.8.8"}, 400),
+                                    ({"segmentSeconds": 6, "videoBitsPerSecond": 100_000_000}, 400)):
+                self.assertEqual(json.loads(preflight(json.dumps(options).encode()))["status"], status)
+            process.assert_not_called()
+
     def test_unaffordable_windows_never_launch_ffmpeg(self):
         from tab_to_kodi import RequestError
         with MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000) as app:

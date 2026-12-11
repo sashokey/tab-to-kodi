@@ -36,12 +36,3 @@ function currentOptions(captureWindow?: WindowCapture): StreamOptions {
     },
   }
 }
-
-function estimatedMediaBytes(options: StreamOptions["server"]): number {
-  const { keyframeMs, playlistSize, videoBitsPerSecond, audioBitsPerSecond } = options
-  const targetMs = Math.max(Math.round(options.segmentSeconds * 1000), keyframeMs)
-  const windowMs = Math.ceil(targetMs * playlistSize / keyframeMs) * keyframeMs
-  const segmentMs = Math.ceil(targetMs / keyframeMs) * keyframeMs
-  const retainedMs = windowMs + segmentMs
-  return (windowMs + retainedMs + segmentMs) * (videoBitsPerSecond + audioBitsPerSecond) / 8000
-}

@@ -16,11 +16,6 @@ namespace Capture {
     if (useNewWindow && !captureWindow) return
     if (!validateFields(FIELD_IDS)) return
     const options = currentOptions(captureWindow)
-    if (estimatedMediaBytes(options.server) > settings.maxMediaBytes) {
-      show("The estimated HLS memory use is too high. Reduce the bitrate or window size.", "error")
-      controls["playlist-size"].closest("details")?.setAttribute("open", "")
-      return
-    }
     if (!validKodiHost(options.server.kodiHost)) {
       show("Enter a local IPv4 address for Kodi.", "error")
       controls["kodi-host"].closest("details")?.setAttribute("open", "")
@@ -33,11 +28,17 @@ namespace Capture {
     try {
       const mimeType = TabVideo.recorderFormat()
       const windowFrameSizes = captureWindow && TabVideo.allowedWindowFrameSizes(captureWindow.size, mimeType)
+      const request = JSON.stringify(options.server)
+      await Server.request("/api/session/check", "POST", request)
+      if (navigator.userActivation?.isActive === false) {
+        show("Settings checked. Click Start to choose a tab.")
+        return
+      }
       show("Choose a Chrome tab in the sharing dialog.")
       captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
       const videoTrack = await TabVideo.verify(captured, options, windowFrameSizes)
       const recorder = new MediaRecorder(captured, { mimeType, ...options.recorder })
-      const { id } = await Server.readJson<{ id: string }>("/api/session", "POST", JSON.stringify(options.server))
+      const { id } = await Server.readJson<{ id: string }>("/api/session", "POST", request)
       const path = "/api/session/" + id
       const active: CaptureSession = {
         path,
@@ -59,6 +60,9 @@ namespace Capture {
         await stopCapture(errorMessage(error), "error")
       } else {
         captured?.getTracks().forEach(track => track.stop())
+        if (error instanceof Server.RequestError && error.status === 400) {
+          controls["playlist-size"].closest("details")?.setAttribute("open", "")
+        }
         if (error instanceof Error && error.name === "NotAllowedError") show("Tab sharing was canceled.")
         else show(errorMessage(error), "error")
       }

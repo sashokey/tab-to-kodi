@@ -10,7 +10,6 @@ from threading import Thread
 
 from capture_limits import NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
-from hls import MAX_MEDIA_BYTES
 from http_transport import CONNECTION_ERRORS, HttpHandler, RequestError
 from media_http import HlsUpload, MAX_CHUNK_BYTES, receive_chunk, send_hls
 from kodi import KODI_NETWORKS, Kodi, local_kodi_host
@@ -47,12 +46,16 @@ class AppServer(ThreadingHTTPServer):
             raise RequestError(400, str(error)) from error
         return Kodi(host, port)
 
-    def _start_stream(self, options):
+    def stream_options(self, options):
         kodi = self.kodi_destination(options)
         try:
             settings = HlsSettings.from_request(options, self.video_bitrate)
         except ValueError as error:
             raise RequestError(400, str(error)) from error
+        return settings, kodi
+
+    def _start_stream(self, options):
+        settings, kodi = self.stream_options(options)
         return Stream(self.ffmpeg, settings, kodi, self.server_port)
 
     def service_actions(self):
@@ -109,7 +112,6 @@ class Handler(HttpHandler):
                 raise RequestError(500, "Could not read saved settings.") from error
             self.json_reply(200, {
                 "videoBitsPerSecond": self.server.video_bitrate,
-                "maxMediaBytes": MAX_MEDIA_BYTES,
                 "maxChunkBytes": MAX_CHUNK_BYTES,
                 "numberRules": NUMBER_RULES,
                 "kodiRanges": [[int(net.network_address), int(net.broadcast_address)] for net in KODI_NETWORKS],
@@ -156,6 +158,10 @@ class Handler(HttpHandler):
                 raise RequestError(400, "Invalid settings.") from error
             except OSError as error:
                 raise RequestError(500, "Could not save settings.") from error
+            self.reply(204)
+            return
+        if self.path == "/api/session/check":
+            self.server.stream_options(self.read_settings())
             self.reply(204)
             return
         if self.path == "/api/session":

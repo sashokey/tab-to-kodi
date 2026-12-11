@@ -1,6 +1,7 @@
+import sys
 from unittest.mock import patch
 
-from test_head import Handler, Kodi, MemoryAppServer, MemoryConnection
+from test_head import Handler, Kodi, MemoryAppServer, MemoryConnection, preflight
 from preferences import Preferences
 
 
@@ -13,4 +14,4 @@ def defaults():
 
 
 if __name__ == "__main__":
-    print(defaults())
+    print(preflight(sys.stdin.buffer.read()) if sys.argv[1:] == ["check"] else defaults())

@@ -15,7 +15,6 @@ type NumberRule = { min: number; max: number; step: number | "any" }
 type ServerSettings = {
   numberRules: Record<string, NumberRule>
   kodiRanges: [number, number][]
-  maxMediaBytes: number
   maxChunkBytes: number
   videoBitsPerSecond: number
   kodiHost: string
