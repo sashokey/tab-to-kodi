@@ -728,6 +728,20 @@ test("A Kodi refresh that outlasts Chrome's click makes the mode ready for a fre
   assert.equal(ui.openRequests[1]?.features, "popup,width=1280,height=777")
 })
 
+test("New Window detects dimensions that cannot be represented on a 2× screen", async () => {
+  for (const [width, height] of [[1365, 768], [1366, 767]]) {
+    const ui = page({ displayScale: 2, supportsAvc3: true })
+    await wait()
+    await chooseWindow(ui, { width, height })
+    assert.equal(ui.openRequests.length, 0)
+    assert.equal(ui.controls("start").disabled, true)
+    assert.match(ui.controls("status").textContent, /1366 × 768/)
+    await chooseWindow(ui, { width: 1366, height: 768 })
+    assert.equal(ui.openRequests.length, 1)
+    assert.equal(ui.controls("start").disabled, false)
+  }
+})
+
 test("New Window makes room for Chrome's sharing bar on a 2× screen", async () => {
   const ui = page({ devicePixelRatio: 2, displayScale: 2 })
   await wait()

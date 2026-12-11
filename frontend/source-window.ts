@@ -111,8 +111,7 @@ namespace SourceWindow {
       const { availLeft, availTop } = window.screen as Screen & { availLeft: number; availTop: number }
       const point = JSON.stringify({ x: availLeft + 1, y: availTop + 1 })
       const { scale } = await Server.readJson<{ scale: number }>("/api/display-scale", "POST", point)
-      const width = Math.round(size.width / scale)
-      const height = Math.round(size.height / scale) + CHROME_SHARING_BAR_DIP
+      const { width, height } = popupSize(size, scale)
       if (refresh && navigator.userActivation?.isActive === false) {
         show("Kodi display mode is ready. Click Open Window.")
         return
@@ -132,6 +131,17 @@ namespace SourceWindow {
       opening = false
       enableControls()
     }
+  }
+
+  function popupSize(size: FrameSize, scale: number): FrameSize {
+    const width = Math.round(size.width / scale)
+    const height = Math.round(size.height / scale)
+    const pixels = { width: Math.round(width * scale), height: Math.round(height * scale) }
+    if (!TabVideo.sameFrameSize(pixels, size)) {
+      throw new Error("This display cannot match " + resolution(size) +
+        ". Use " + resolution(pixels) + " in manual capture settings.")
+    }
+    return { width, height: height + CHROME_SHARING_BAR_DIP }
   }
 
   function showPopupAddressField(popup: Window) {
