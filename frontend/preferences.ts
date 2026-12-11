@@ -16,7 +16,7 @@ namespace Preferences {
     const ids = Object.keys(preferences)
     for (const id of ids) latestPreferenceEdit.set(id, revision)
     const body = JSON.stringify({ editor: preferenceEditor, revision, preferences })
-    const saved = await Server.request("/api/settings", "POST", body, true).then(() => true, () => false)
+    const saved = await Server.request("/api/settings", "POST", body, { keepalive: true }).then(() => true, () => false)
     for (const id of ids) {
       if (latestPreferenceEdit.get(id) !== revision) continue
       if (saved) failedPreferenceEdits.delete(id)

@@ -9,8 +9,12 @@ namespace Server {
     }
   }
 
-  export async function request(path: string, method = "GET", body?: BodyInit, keepalive = false): Promise<Response> {
-    const response = await fetch(path, { method, body, keepalive, signal: AbortSignal.timeout(12000) })
+  type RequestOptions = Pick<RequestInit, "signal" | "keepalive">
+
+  export async function request(path: string, method = "GET", body?: BodyInit, options: RequestOptions = {}): Promise<Response> {
+    const timeout = AbortSignal.timeout(12000)
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    const response = await fetch(path, { method, body, keepalive: options.keepalive, signal })
     if (!response.ok) {
       const data: unknown = await response.json()
       throw new RequestError(response.status, isRecord(data) && typeof data.error === "string" ? data.error : "Request failed.")

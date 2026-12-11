@@ -52,7 +52,7 @@ namespace Capture {
       const { id } = await Server.readJson<{ id: string }>("/api/session", "POST", request)
       const path = "/api/session/" + id
       if (state !== starting) {
-        await Server.request(path + "/stop", "POST", undefined, true)
+        await Server.request(path + "/stop", "POST", undefined, { keepalive: true })
         return
       }
       const active: CaptureSession = {
@@ -184,7 +184,7 @@ namespace Capture {
     show(feedback, tone)
     enableControls()
     try {
-      await Server.request(active.path + "/stop", "POST", undefined, keepalive)
+      await Server.request(active.path + "/stop", "POST", undefined, { keepalive })
     } catch (error) {
       if (!keepalive) show(feedback + " " + errorMessage(error), "error")
     } finally {
