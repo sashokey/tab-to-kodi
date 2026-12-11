@@ -157,7 +157,7 @@ class PipelineTest(unittest.TestCase):
             while time.monotonic() < deadline:
                 _, body = self.request("GET", path)
                 state = json.loads(body)
-                if state["ready"] and int(state["latest"]["segment"][8:-3]) >= 4:
+                if state["ready"] and state["latest"] and int(state["latest"]["segment"][8:-3]) >= 4:
                     break
                 self.assertIsNone(state["error"], state)
                 time.sleep(0.1)

@@ -41,7 +41,11 @@ def packet_stats(report, seconds, total_bytes, warnings):
 class Telemetry:
     def __init__(self):
         self._ffprobe = shutil.which("ffprobe")
-        self._probe_lock = threading.Lock()
+        self._work = threading.Condition()
+        self._worker = None
+        self._closed = False
+        self._pending = None
+        self._requested = None
         self._counts_lock = threading.Lock()
         self._counts = Counter(ingestedChunks=0, ingestedBytes=0, uploadErrors=0,
                                segmentsServed=0, bytesServed=0, missingSegments=0,
@@ -57,14 +61,48 @@ class Telemetry:
         with self._counts_lock:
             return dict(self._counts)
 
-    def sample(self, segment, data):
-        if segment is None or self._ffprobe is None:
+    def sample(self, segments, hls):
+        if not segments or self._ffprobe is None:
             return None
-        with self._probe_lock:
-            if self._last_segment != segment:
-                self._last_sample = self._inspect(segment, data)
+        with self._work:
+            if self._closed:
+                return None
+            if self._requested != segments[-1]:
+                self._requested = segments[-1]
+                self._pending = (segments[-1], hls)
+                if self._worker is None:
+                    self._worker = threading.Thread(target=self._measure, daemon=True)
+                    self._worker.start()
+                self._work.notify()
+            return self._last_sample if self._last_segment in segments else None
+
+    def _measure(self):
+        while True:
+            with self._work:
+                self._work.wait_for(lambda: self._closed or self._pending is not None)
+                if self._closed:
+                    return
+                segment, hls = self._pending
+                self._pending = None
+            sample = self._inspect_cached(hls, segment)
+            with self._work:
                 self._last_segment = segment
-            return self._last_sample
+                self._last_sample = sample
+
+    def _inspect_cached(self, hls, segment):
+        try:
+            with hls.read(segment.name) as data:
+                return self._inspect(segment, data)
+        except FileNotFoundError:
+            return None
+
+    def close(self):
+        with self._work:
+            self._closed = True
+            self._pending = None
+            self._work.notify()
+        if self._worker is not None:
+            self._worker.join()
 
     def _inspect(self, segment, data):
         try:
@@ -78,6 +116,6 @@ class Telemetry:
             )
             report = json.loads(result.stdout)
             sample = packet_stats(report, segment.seconds, segment.size, len(result.stderr.splitlines()))
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             return None
         return {"segment": segment.name, **sample}

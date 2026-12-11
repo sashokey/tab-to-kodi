@@ -1,5 +1,9 @@
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -26,6 +30,50 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(status["overheadMbps"], round(200 * 8 / .06 / 1e6, 3))
         self.assertAlmostEqual(status["maxVideoGapMs"], 33.3, delta=0.1)
         self.assertEqual(status["corruptPackets"], 1)
+
+
+class ProbeTest(unittest.TestCase):
+    def test_slow_inspection_never_blocks_status_and_skips_superseded_work(self):
+        from kodi import Kodi
+        from pipeline import HlsSettings, Stream
+
+        entered, release, completed = Event(), Event(), Event()
+        inspected = []
+
+        def inspect(*args, **kwargs):
+            inspected.append(kwargs["input"])
+            if len(inspected) == 1:
+                entered.set()
+                release.wait(3)
+            else:
+                completed.set()
+            return SimpleNamespace(stdout=b"{}", stderr=b"")
+
+        with patch("pipeline.subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
+                patch("telemetry.subprocess.run", side_effect=inspect), ThreadPoolExecutor(1) as pool:
+            process.return_value.poll.return_value = None
+            stream = Stream("ffmpeg", HlsSettings(1, 3, 1), Kodi("127.0.0.1", 9090), 8090)
+
+            def publish(index):
+                name = f"segment-{index:06d}.ts"
+                stream.hls.receive(name, lambda reserve: bytes([index]))
+                playlist = f"#EXTM3U\n#EXTINF:1,\n{name}\n".encode()
+                stream.hls.receive("tab.m3u8", lambda reserve: playlist)
+
+            try:
+                publish(1)
+                result = pool.submit(stream.status)
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(result.result(timeout=0.5)["ready"])
+                for index in (2, 3):
+                    publish(index)
+                    self.assertIsNone(stream.status()["latest"])
+                release.set()
+                self.assertTrue(completed.wait(1))
+            finally:
+                release.set()
+                stream.close()
+            self.assertEqual(inspected, [b"\x01", b"\x03"])
 
 
 if __name__ == "__main__":
