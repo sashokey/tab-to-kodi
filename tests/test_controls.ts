@@ -1210,3 +1210,16 @@ test("Closing an upload queue discards remaining slices and later blobs", async 
   assert.equal(ui.requests.filter(r => r.url.endsWith("/data")).length, 1)
   assert.equal(ui.stoppedTracks, 2)
 })
+
+test("The memory check covers HLS cuts on the next keyframe", async () => {
+  const ui = page({ preferences: {
+    "video-mbps": 92, "keyframe-ms": 3000, "segment-seconds": 3.5, "playlist-size": 7,
+  } })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /memory/)
+  ui.controls("video-mbps").value = "70"
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 1)
+})

@@ -460,6 +460,33 @@ class WindowTimingTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 HlsSettings.from_request({key: invalid})
 
+    def test_memory_budget_covers_keyframe_rounding_for_the_window_and_segment(self):
+        from pipeline import HlsSettings
+        options = {"segmentSeconds": 3.5, "playlistSize": 7, "keyframeMs": 3000}
+        with self.assertRaisesRegex(ValueError, "memory"):
+            HlsSettings.from_request({**options, "videoBitsPerSecond": 92_000_000})
+        self.assertEqual(HlsSettings.from_request({**options, "videoBitsPerSecond": 70_000_000}).playlist_size, 7)
+
+    @patch("time.monotonic")
+    def test_uneven_keyframes_keep_the_first_segment_for_its_full_lifetime(self, clock):
+        buffer = HlsBuffer(7)
+        durations = [6, 3, 3, 3, 3, 3] * 3
+        elapsed = 0
+        for index, seconds in enumerate(durations[:17]):
+            elapsed += seconds
+            clock.return_value = elapsed
+            buffer.receive(f"segment-{index:06d}.ts", lambda reserve: b"media")
+            lines = ["#EXTM3U"]
+            for n in range(max(0, index - 6), index + 1):
+                lines.extend((f"#EXTINF:{durations[n]},", f"segment-{n:06d}.ts"))
+            buffer.receive("tab.m3u8", lambda reserve: "\n".join(lines).encode())
+        self.assertEqual(elapsed, 60)
+        with buffer.read("segment-000000.ts") as first:
+            self.assertEqual(first, b"media")
+        clock.return_value = 63
+        with self.assertRaises(FileNotFoundError), buffer.read("segment-000000.ts"):
+            self.fail("Expired segment was served")
+
     def test_exact_decimal_limit_is_accepted(self):
         from pipeline import HlsSettings
         settings = HlsSettings.from_request({"segmentSeconds": 1.4, "playlistSize": 3, "startBufferSeconds": 4.2})

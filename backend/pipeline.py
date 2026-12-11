@@ -6,6 +6,7 @@ import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
+from math import ceil
 
 from capture_limits import bit_rate, capture_number
 from hls import MAX_MEDIA_BYTES, HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
@@ -30,9 +31,12 @@ class HlsSettings:
         video = bit_rate(settings, "videoBitsPerSecond", default_bitrate, "video-mbps", 1_000_000)
         audio = bit_rate(settings, "audioBitsPerSecond", 0, "audio-kbps", 1000)
         keyframe = capture_number(settings, "keyframeMs", 2000, "keyframe-ms")
-        seconds = max(segment, keyframe / 1000)
-        live_and_retained = window + (window + 1)
-        if (live_and_retained + 1) * seconds * (video + audio) > MAX_MEDIA_BYTES * 8:
+        target_ms = max(round(segment * 1000), keyframe)
+        window_ms = ceil(target_ms * window / keyframe) * keyframe
+        segment_ms = ceil(target_ms / keyframe) * keyframe
+        retained_ms = window_ms + segment_ms
+        total_ms = window_ms + retained_ms + segment_ms
+        if total_ms * (video + audio) > MAX_MEDIA_BYTES * 8 * 1000:
             raise ValueError("The estimated HLS memory use is too high. Reduce the bitrate or window size.")
         return cls(segment, window, startup)
 
