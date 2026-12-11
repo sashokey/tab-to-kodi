@@ -235,6 +235,25 @@ class HlsUploadTest(unittest.TestCase):
             lines.extend(("#EXTINF:1.8,", f"segment-{number:06d}.ts"))
         return ("\n".join(lines) + "\n").encode()
 
+    def test_interrupted_uploads_are_counted_once_before_the_encoder(self):
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 4\r\n"
+        for expected, error in enumerate((socket.timeout(), ConnectionResetError()), 1):
+            request = MemoryConnection("/api/session/" + self.stream.id + "/data", "POST", headers)
+            with patch.object(request.input, "read", side_effect=error):
+                Handler(request, ("127.0.0.1", 0), self.server)
+            transfer = self.stream.telemetry.transfer()
+            self.assertEqual(transfer["uploadErrors"], expected)
+            self.assertEqual(transfer["ingestedBytes"], 0)
+
+    def test_disconnected_clients_do_not_escape_error_replies(self):
+        def disconnected():
+            raise BrokenPipeError
+
+        for path in ("/unknown", "/api/session/" + "0" * 32):
+            request = MemoryConnection(path, "GET", "Host: localhost:8090\r\n", on_body=disconnected)
+            Handler(request, ("127.0.0.1", 0), self.server)
+            self.assertTrue(request.output.startswith(b"HTTP/1.1 404"))
+
     def test_head_returns_hls_metadata_without_the_playlist_body(self):
         playlist = self.playlist(1, 1)
         self.put("segment-000001.ts", b"media")

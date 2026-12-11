@@ -10,7 +10,7 @@ from threading import Thread
 
 from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
-from http_transport import CONNECTION_ERRORS, HttpHandler, RequestError
+from http_transport import HttpHandler, RequestError
 from media_http import HlsUpload, MAX_CHUNK_BYTES, receive_chunk, send_hls
 from kodi import KODI_NETWORKS, Kodi, local_kodi_host
 from pipeline import Buffering, HlsSettings, Stream, StreamFailed
@@ -90,8 +90,6 @@ class Handler(HttpHandler):
             self.json_reply(409, {"error": "A capture is already running. Stop it in its original tab."})
         except Ended:
             self.json_reply(404, {"error": "This capture has ended."})
-        except CONNECTION_ERRORS:
-            self.close_connection = True
 
     def read_route(self):
         media = HLS_ROUTE.fullmatch(self.path)

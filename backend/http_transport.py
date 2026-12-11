@@ -19,6 +19,12 @@ class HttpHandler(BaseHTTPRequestHandler):
         self.request.settimeout(15)
         super().setup()
 
+    def handle(self):
+        try:
+            super().handle()
+        except CONNECTION_ERRORS:
+            self.close_connection = True
+
     def read_settings(self, max_size=4096):
         try:
             size = int(self.headers.get("Content-Length", "0"))
