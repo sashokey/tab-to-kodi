@@ -10,6 +10,9 @@ PLAYLIST_NAME = "tab.m3u8"
 SEGMENT_NAME = re.compile(r"segment-([0-9]{6,19})\.ts")
 MAX_MEDIA_BYTES = 640 * 1024 * 1024
 MAX_PLAYLIST_BYTES = 64 * 1024
+TARGET_TAG = re.compile(rb"^#EXT-X-TARGETDURATION:(\d+)", re.MULTILINE)
+SEQUENCE_TAG = re.compile(rb"^#EXT-X-MEDIA-SEQUENCE:(\d+)", re.MULTILINE)
+MIN_LIVE_TARGETS = 3
 
 
 def microseconds(seconds):
@@ -66,9 +69,46 @@ def segment_number(name):
     return int(SEGMENT_NAME.fullmatch(name)[1])
 
 
+def live_window(previous, incoming, target):
+    remaining = target * MIN_LIVE_TARGETS * MICROSECONDS_PER_SECOND
+    remaining -= sum(microseconds(item.seconds) for item in incoming)
+    prefix = []
+    first = segment_number(incoming[0].name)
+    for item in reversed(previous):
+        if remaining <= 0:
+            break
+        number = segment_number(item.name)
+        if number >= first:
+            continue
+        if number != first - 1:
+            raise ValueError("Missing segment in the live HLS window.")
+        prefix.append(item)
+        first = number
+        remaining -= microseconds(item.seconds)
+    return tuple(reversed(prefix)) + incoming
+
+
+def render_playlist(body, target, prefix):
+    body = TARGET_TAG.sub(f"#EXT-X-TARGETDURATION:{target}".encode(), body)
+    if not prefix:
+        return body
+    sequence = SEQUENCE_TAG.search(body)
+    if not sequence or int(sequence[1]) < len(prefix):
+        raise ValueError("Invalid live HLS sequence.")
+    first = int(sequence[1]) - len(prefix)
+    body = SEQUENCE_TAG.sub(f"#EXT-X-MEDIA-SEQUENCE:{first}".encode(), body)
+    insert = body.index(b"#EXTINF:")
+    entries = "".join(f"#EXTINF:{item.seconds:.6f},\n{item.name}\n" for item in prefix)
+    playlist = body[:insert] + entries.encode() + body[insert:]
+    if len(playlist) > MAX_PLAYLIST_BYTES:
+        raise HlsLimitExceeded()
+    return playlist
+
+
 class HlsBuffer:
-    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES):
+    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0):
         self._playlist_size = playlist_size
+        self._target_seconds = target_seconds
         self._max_media_bytes = max_media_bytes
         self._lock = threading.Lock()
         self._upload_lock = threading.Lock()
@@ -161,6 +201,16 @@ class HlsBuffer:
         if not all(name in self._segments for name, _ in entries):
             return
         window = tuple(Segment(name, seconds, len(self._segments[name].data)) for name, seconds in entries)
+        declared = TARGET_TAG.search(playlist)
+        if declared:
+            if self._playlist is None:
+                self._target_seconds = max(1, self._target_seconds, int(declared[1]))
+            if any(microseconds(item.seconds) >= (self._target_seconds + 0.5) * MICROSECONDS_PER_SECOND
+                   for item in window):
+                self._error = "A segment exceeded the fixed HLS target duration. Restart the capture."
+                raise ValueError(self._error)
+            window = live_window(self._window, window, self._target_seconds)
+            playlist = render_playlist(playlist, self._target_seconds, window[:-len(entries)])
         duration = window_seconds(window)
         current = {segment.name for segment in window}
         now = time.monotonic()
