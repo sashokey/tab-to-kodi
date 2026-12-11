@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from ipaddress import IPv4Address, IPv4Network
 import json
 import re
@@ -59,13 +60,13 @@ class Kodi:
                     return {"width": int(width), "height": int(height), "fps": fps}
         raise ValueError("Kodi did not report a display size and refresh rate.")
 
-    def play(self, hls_port, playlist_path):
+    def play(self, hls_port, playlist_path, send_guard=nullcontext):
         address = (self.host, self.port)
         try:
             with socket.create_connection(address, timeout=REQUEST_TIMEOUT) as connection:
                 mac_ip = connection.getsockname()[0]
                 url = f"http://{mac_ip}:{hls_port}{playlist_path}"
-                result = self._request(connection, "Player.Open", {"item": {"file": url}})
+                result = self._request(connection, "Player.Open", {"item": {"file": url}}, send_guard)
         except OSError as error:
             raise RuntimeError(f"Kodi did not answer at {self.host}:{self.port}. Select Play on Kodi to retry.") from error
         if result != "OK":
@@ -94,14 +95,15 @@ class Kodi:
                 **{name: labels.get(label) or None for name, label in PLAYER_LABELS.items()},
             }
 
-    def _request(self, connection, method, params):
+    def _request(self, connection, method, params, send_guard=nullcontext):
         body = json.dumps({
             "jsonrpc": "2.0",
             "id": REQUEST_ID,
             "method": method,
             "params": params,
         }).encode("utf-8")
-        connection.sendall(body)
+        with send_guard():
+            connection.sendall(body)
         return self._read_tcp_reply(connection).get("result")
 
     @staticmethod

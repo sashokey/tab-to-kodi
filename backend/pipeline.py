@@ -4,9 +4,11 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from hls import HlsBuffer, PLAYLIST_NAME, MICROSECONDS_PER_SECOND, microseconds, window_seconds
+from sessions import Ended
 from telemetry import Telemetry, bitrate
 
 
@@ -46,6 +48,9 @@ class Stream:
         self.id = uuid.uuid4().hex
         self.settings = settings
         self.kodi = kodi
+        self._port = port
+        self._play_lock = threading.Lock()
+        self._closed = False
         self.telemetry = Telemetry()
         self.last_upload = time.monotonic()
         self.hls = HlsBuffer(settings.playlist_size)
@@ -79,6 +84,16 @@ class Stream:
     @property
     def playlist_path(self):
         return f"/hls/{self.id}/{PLAYLIST_NAME}"
+
+    @contextmanager
+    def _active_playback(self):
+        with self._play_lock:
+            if self._closed:
+                raise Ended
+            yield
+
+    def play(self):
+        self.kodi.play(self._port, self.playlist_path, self._active_playback)
 
     def upload(self, data):
         with self._source_lock:
@@ -124,6 +139,8 @@ class Stream:
             }
 
     def close(self):
+        with self._play_lock:
+            self._closed = True
         if self._process.poll() is None:
             self._process.terminate()
             try:

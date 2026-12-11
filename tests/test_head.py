@@ -191,7 +191,8 @@ class HlsUploadTest(unittest.TestCase):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
         self.addCleanup(self.server.server_close)
         with patch("pipeline.subprocess.Popen") as popen:
-            popen.return_value.poll.return_value = 0
+            self.process = popen.return_value
+            self.process.poll.return_value = 0
             self.stream = self.server.sessions.start({"playlistSize": 3, "startBufferSeconds": 3})
         self.ffmpeg_env = popen.call_args.kwargs.get("env", {})
         self.path = self.stream.playlist_path.rsplit("/", 1)[0] + "/"
@@ -274,6 +275,32 @@ class HlsUploadTest(unittest.TestCase):
     def test_rejects_uploads_from_a_lan_peer(self):
         status, _, _ = self.request("PUT", "segment-000001.ts", "Content-Length: 1\r\n", b"a", peer="192.0.2.1")
         self.assertEqual(status, 403)
+
+    def test_stop_during_kodi_connection_cancels_the_unsent_command(self):
+        self.process.poll.return_value = None
+        for index in range(1, 4):
+            self.put(f"segment-{index:06d}.ts", b"media")
+        self.put("tab.m3u8", self.playlist(1, 3))
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\n"
+        path = "/api/session/" + self.stream.id
+
+        def post(action):
+            request = MemoryConnection(path + action, "POST", headers)
+            Handler(request, ("127.0.0.1", 0), self.server)
+            return int(request.output.split()[1])
+
+        with patch("socket.create_connection") as connect:
+            tcp = connect.return_value.__enter__.return_value
+            tcp.getsockname.return_value = ("127.0.0.1", 9000)
+            tcp.recv.return_value = b'{"id":1,"result":"OK"}'
+
+            def connect_after_stop(*args, **kwargs):
+                self.assertEqual(post("/stop"), 204)
+                return connect.return_value
+
+            connect.side_effect = connect_after_stop
+            self.assertEqual(post("/play"), 404)
+            tcp.sendall.assert_not_called()
 
     def test_ffmpeg_sends_loopback_uploads_directly(self):
         self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))

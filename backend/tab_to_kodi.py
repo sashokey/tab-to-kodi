@@ -346,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         if not stream.has_start_buffer():
             raise RequestError(409, "Waiting for enough HLS video to start.")
         try:
-            stream.kodi.play(self.server.server_port, stream.playlist_path)
+            stream.play()
         except RuntimeError as error:
             raise RequestError(502, str(error)) from error
 
