@@ -16,6 +16,7 @@ type ServerSettings = {
   numberRules: Record<string, NumberRule>
   kodiRanges: [number, number][]
   maxChunkBytes: number
+  maxQueueBytes: number
   videoBitsPerSecond: number
   kodiHost: string
   kodiPort: number

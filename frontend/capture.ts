@@ -44,7 +44,7 @@ namespace Capture {
         path,
         captured,
         recorder,
-        uploads: new UploadQueue(path + "/data", settings.maxChunkBytes, message => {
+        uploads: new UploadQueue(path + "/data", settings, message => {
           if (session !== active) return
           if (active.uploads.failures) showStat("upload-errors", active.uploads.failures + " in browser")
           void stopCapture(message, "error")

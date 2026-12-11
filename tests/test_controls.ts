@@ -1144,6 +1144,29 @@ test("Reject an unaffordable HLS window before opening the capture picker", asyn
   assert.equal(JSON.parse(String(request?.options.body)).videoBitsPerSecond, 20_000_000)
 })
 
+test("A nominal fragment larger than the queue is rejected before requesting capture", async () => {
+  const ui = page({ preferences: {
+    "video-mbps": 100, "keyframe-ms": 3000, "segment-seconds": 3, "playlist-size": 4,
+  } })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /queue/)
+  ui.controls("keyframe-ms").value = "2000"
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 1)
+})
+
+test("The browser applies the advertised queue capacity even on the first blob", async () => {
+  const ui = page({ overrideSettings: { maxQueueBytes: 4 } })
+  await wait()
+  await ui.controls("start").click()
+  ui.emit(new Blob(["12345"]))
+  await wait()
+  assert.equal(ui.stoppedTracks, 2)
+  assert.match(ui.controls("status").textContent, /queue/)
+})
+
 test("A large MP4 blob is split into ordered uploads before the next blob", async () => {
   const ui = page({ maxChunkBytes: 4 })
   await wait()

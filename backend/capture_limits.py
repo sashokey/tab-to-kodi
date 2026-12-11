@@ -1,6 +1,7 @@
 from decimal import Decimal
 
 
+MAX_QUEUE_BYTES = 32 * 1024 * 1024
 NUMBER_RULES = {
     "max-width": {"min": 320, "max": 1920, "step": 1},
     "max-height": {"min": 180, "max": 1080, "step": 1},

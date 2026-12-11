@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from math import ceil
 
-from capture_limits import bit_rate, capture_number
+from capture_limits import MAX_QUEUE_BYTES, bit_rate, capture_number
 from hls import MAX_MEDIA_BYTES, MIN_LIVE_TARGETS, HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
 from sessions import Ended
 from telemetry import Telemetry, bitrate
@@ -43,6 +43,8 @@ class HlsSettings:
         total_ms = window_ms + retained_ms + segment_ms
         if total_ms * (video + audio) > MAX_MEDIA_BYTES * 8 * 1000:
             raise ValueError("The estimated HLS memory use is too high. Reduce the bitrate or window size.")
+        if keyframe * (video + audio) > MAX_QUEUE_BYTES * 8 * 1000:
+            raise ValueError("The estimated MP4 fragment exceeds the upload queue. Reduce the bitrate or keyframe interval.")
         return cls(segment, window, startup, target_seconds)
 
     def to_dict(self):

@@ -3,11 +3,10 @@ class UploadQueue {
   private pendingBytes = 0
   private closed = false
   private errors = 0
-  private static readonly capacity = 32 * 1024 * 1024
 
   constructor(
     private readonly path: string,
-    private readonly limit: number,
+    private readonly limits: Pick<ServerSettings, "maxChunkBytes" | "maxQueueBytes">,
     private readonly fail: (message: string) => void,
   ) {}
 
@@ -20,7 +19,7 @@ class UploadQueue {
 
   enqueue(data: Blob) {
     if (this.closed || !data.size) return
-    if (this.pendingBytes + data.size > UploadQueue.capacity) {
+    if (this.pendingBytes + data.size > this.limits.maxQueueBytes) {
       this.fail("The capture queue filled up. Start again to resume.")
       return
     }
@@ -35,8 +34,9 @@ class UploadQueue {
   }
 
   private async send(data: Blob) {
-    for (let offset = 0; offset < data.size && !this.closed; offset += this.limit) {
-      const part = data.size <= this.limit ? data : data.slice(offset, offset + this.limit)
+    const limit = this.limits.maxChunkBytes
+    for (let offset = 0; offset < data.size && !this.closed; offset += limit) {
+      const part = data.size <= limit ? data : data.slice(offset, offset + limit)
       await Server.request(this.path, "POST", part)
     }
   }

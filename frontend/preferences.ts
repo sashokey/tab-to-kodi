@@ -97,7 +97,8 @@ namespace Preferences {
         (rule.step === "any" || (Number.isFinite(rule.step) && rule.step > 0))
     })
     if (!config.hls || !validRules || !Array.isArray(config.kodiRanges) ||
-        !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0) {
+        !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0 ||
+        !Number.isSafeInteger(config.maxQueueBytes) || config.maxQueueBytes <= 0) {
       throw new Error("Restart the local server and reload this page to use the new dashboard.")
     }
   }

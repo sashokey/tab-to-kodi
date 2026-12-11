@@ -8,7 +8,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from capture_limits import NUMBER_RULES, capture_number, valid_number
+from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
 from http_transport import CONNECTION_ERRORS, HttpHandler, RequestError
 from media_http import HlsUpload, MAX_CHUNK_BYTES, receive_chunk, send_hls
@@ -113,6 +113,7 @@ class Handler(HttpHandler):
             self.json_reply(200, {
                 "videoBitsPerSecond": self.server.video_bitrate,
                 "maxChunkBytes": MAX_CHUNK_BYTES,
+                "maxQueueBytes": MAX_QUEUE_BYTES,
                 "numberRules": NUMBER_RULES,
                 "kodiRanges": [[int(net.network_address), int(net.broadcast_address)] for net in KODI_NETWORKS],
                 "kodiHost": self.server.kodi.host,
