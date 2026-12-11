@@ -25,7 +25,7 @@ type ServerSettings = {
   preferences?: Record<string, unknown>
 }
 type StreamOptions = {
-  capture: { video: MediaTrackConstraints; audio: CaptureAudio | false; selfBrowserSurface: "exclude" }
+  capture: { video: MediaTrackConstraints; audio: CaptureAudio | false; selfBrowserSurface: "exclude"; monitorTypeSurfaces: "exclude" }
   recorder: RecorderOptions
   chunkMs: number
   server: HlsSettings & KodiDestination
@@ -397,8 +397,6 @@ function windowCaptureError(track: MediaStreamTrack | undefined, sizes: WindowFr
 }
 
 async function waitForWindowFrame(track: MediaStreamTrack, sizes: WindowFrameSizes) {
-  const surface = track.getSettings().displaySurface
-  if (surface && surface !== "browser") throw new Error(CHOOSE_NEW_TAB)
   if (track.readyState === "ended") throw new Error("Tab sharing ended.")
 
   const preview = document.createElement("video")
@@ -482,6 +480,7 @@ function currentOptions(captureWindow?: WindowCapture): StreamOptions {
       video,
       audio: hasAudio ? { suppressLocalAudioPlayback: localMute } : false,
       selfBrowserSurface: "exclude",
+      monitorTypeSurfaces: "exclude",
     },
     recorder: {
       videoBitsPerSecond: Math.round(number("video-mbps") * 1_000_000),
@@ -620,6 +619,9 @@ async function startCapture() {
     captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
     const videoTrack = captured.getVideoTracks()[0]
     if (!videoTrack) throw new Error("Chrome did not provide a video track.")
+    if (videoTrack.getSettings().displaySurface !== "browser") {
+      throw new Error(useNewWindow ? CHOOSE_NEW_TAB : "Choose a tab under Chrome Tab.")
+    }
     if (windowFrameSizes) {
       show("Waiting for the Chrome tab video…")
       await waitForWindowFrame(videoTrack, windowFrameSizes)

@@ -10,6 +10,7 @@ type Callback = () => Promise<void> | void
 type DisplayMode = { width: number; height: number; fps: number }
 type KodiDestination = { kodiHost: string; kodiPort: number }
 type CaptureRequest = {
+  monitorTypeSurfaces?: string
   audio: false | { suppressLocalAudioPlayback: boolean }
   video: { frameRate: { ideal: number; max: number }; width?: { ideal?: number; max?: number }; height?: { ideal?: number; max?: number }; resizeMode?: string }
 }
@@ -48,7 +49,7 @@ class Element {
   }
 }
 
-function page({ includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
+function page({ surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   stopFailure = "",
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
@@ -90,7 +91,7 @@ function page({ includeAudio = true, legacyServer = false, popupBlocked = false,
   const videoTrack = {
     ...tracks[0],
     addEventListener: videoEvents.addEventListener.bind(videoEvents),
-    getSettings: () => ({ ...frameSize, displaySurface: "browser", screenPixelRatio: nativeSize && devicePixelRatio }),
+    getSettings: () => ({ ...frameSize, displaySurface: surface, screenPixelRatio: nativeSize && devicePixelRatio }),
     getCapabilities: () => ({ width: { max: nativeSize?.width }, height: { max: nativeSize?.height } }),
   }
   const stream = {
@@ -1046,3 +1047,19 @@ test("The full decimal HLS window can be entered as the start buffer", async () 
   assert.equal(ui.controls("start-buffer").max, "4.2")
   assert.equal(ui.controls("start-buffer").checkValidity(), true)
 })
+
+for (const source of ["existing", "new"]) {
+  test(source + " capture releases non-tab sources before creating a session", async () => {
+    for (const surface of ["window", "monitor", ""]) {
+      const ui = page({ surface, includeAudio: false, preferences: { "send-audio": false } })
+      await wait()
+      if (source === "new") await chooseWindow(ui)
+      await ui.controls("start").click()
+      assert.equal(ui.stoppedTracks, 1)
+      assert.equal(ui.recorderStarts.length, 0)
+      assert.equal(ui.requests.some(request => request.url === "/api/session"), false)
+      assert.match(ui.controls("status").textContent, /Chrome Tab/)
+      assert.equal(ui.captureOptions[0].monitorTypeSurfaces, "exclude")
+    }
+  })
+}
