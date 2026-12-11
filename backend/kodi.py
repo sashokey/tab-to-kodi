@@ -1,5 +1,6 @@
 from contextlib import nullcontext
 from ipaddress import IPv4Address, IPv4Network
+import codecs
 import json
 import re
 import socket
@@ -45,7 +46,7 @@ class Kodi:
 
     def display_mode(self):
         with socket.create_connection((self.host, self.port), timeout=REQUEST_TIMEOUT) as connection:
-            labels = self._request(connection, "XBMC.GetInfoLabels", {"labels": list(DISPLAY_LABELS)})
+            labels = RpcConnection(connection).request("XBMC.GetInfoLabels", {"labels": list(DISPLAY_LABELS)})
         if isinstance(labels, dict):
             for label in DISPLAY_LABELS:
                 text = labels.get(label)
@@ -64,7 +65,7 @@ class Kodi:
             with socket.create_connection(address, timeout=REQUEST_TIMEOUT) as connection:
                 mac_ip = connection.getsockname()[0]
                 url = f"http://{mac_ip}:{hls_port}{playlist_path}"
-                result = self._request(connection, "Player.Open", {"item": {"file": url}}, send_guard)
+                result = RpcConnection(connection).request("Player.Open", {"item": {"file": url}}, send_guard)
         except OSError as error:
             raise RuntimeError(f"Kodi did not answer at {self.host}:{self.port}. Select Play on Kodi to retry.") from error
         if result != "OK":
@@ -72,18 +73,19 @@ class Kodi:
 
     def telemetry(self, playlist_path):
         with socket.create_connection((self.host, self.port), timeout=REQUEST_TIMEOUT) as connection:
+            rpc = RpcConnection(connection)
             player = {"playerid": VIDEO_PLAYER}
-            item = self._request(connection, "Player.GetItem", {**player, "properties": ["file"]})
+            item = rpc.request("Player.GetItem", {**player, "properties": ["file"]})
             file = (item or {}).get("item", {}).get("file", "")
             if urlsplit(file).path != playlist_path:
                 return None
             properties = [
                 "speed", "cachepercentage", "time", "currentvideostream", "currentaudiostream",
             ]
-            playback = self._request(connection, "Player.GetProperties", {**player, "properties": properties})
+            playback = rpc.request("Player.GetProperties", {**player, "properties": properties})
             if playback is None:
                 return None
-            labels = self._request(connection, "XBMC.GetInfoLabels", {"labels": list(PLAYER_LABELS.values())}) or {}
+            labels = rpc.request("XBMC.GetInfoLabels", {"labels": list(PLAYER_LABELS.values())}) or {}
             return {
                 "speed": playback.get("speed"),
                 "cachePercent": playback.get("cachepercentage"),
@@ -93,7 +95,14 @@ class Kodi:
                 **{name: labels.get(label) or None for name, label in PLAYER_LABELS.items()},
             }
 
-    def _request(self, connection, method, params, send_guard=nullcontext):
+
+class RpcConnection:
+    def __init__(self, connection):
+        self._connection = connection
+        self._utf8 = codecs.getincrementaldecoder("utf-8")()
+        self._pending = ""
+
+    def request(self, method, params, send_guard=nullcontext):
         body = json.dumps({
             "jsonrpc": "2.0",
             "id": REQUEST_ID,
@@ -101,36 +110,33 @@ class Kodi:
             "params": params,
         }).encode("utf-8")
         with send_guard():
-            connection.sendall(body)
-        return self._read_tcp_reply(connection).get("result")
+            self._connection.sendall(body)
+        return self._read_reply().get("result")
 
-    @staticmethod
-    def _read_tcp_reply(connection):
+    def _read_reply(self):
         decoder = json.JSONDecoder()
-        pending = b""
         bytes_left = MAX_REPLY_BYTES
         deadline = time.monotonic() + REQUEST_TIMEOUT
         while bytes_left > 0:
             seconds_left = deadline - time.monotonic()
             if seconds_left <= 0:
                 break
-            connection.settimeout(seconds_left)
-            chunk = connection.recv(min(bytes_left, 4096))
+            self._connection.settimeout(seconds_left)
+            chunk = self._connection.recv(min(bytes_left, 4096))
             if not chunk:
                 break
             bytes_left -= len(chunk)
-            pending += chunk
             try:
-                text = pending.decode("utf-8").lstrip()
-            except UnicodeDecodeError:
-                continue
-            while text:
+                self._pending += self._utf8.decode(chunk)
+            except UnicodeDecodeError as error:
+                raise OSError("Kodi sent invalid UTF-8.") from error
+            self._pending = self._pending.lstrip()
+            while self._pending:
                 try:
-                    reply, end = decoder.raw_decode(text)
+                    reply, end = decoder.raw_decode(self._pending)
                 except json.JSONDecodeError:
                     break
+                self._pending = self._pending[end:].lstrip()
                 if isinstance(reply, dict) and reply.get("id") == REQUEST_ID:
                     return reply
-                text = text[end:].lstrip()
-            pending = text.encode("utf-8")
         raise TimeoutError("Kodi did not return a complete JSON-RPC response.")

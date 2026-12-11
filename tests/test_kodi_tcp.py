@@ -35,6 +35,25 @@ class KodiTCPTest(unittest.TestCase):
             "params": {"item": {"file": "http://192.0.2.10:8090/hls/capture/tab.m3u8"}},
         })
 
+    def test_partial_utf8_after_success_does_not_delay_open(self):
+        tcp = self.connect.return_value.__enter__.return_value
+        tcp.getsockname.return_value = ("127.0.0.1", 51000)
+        tcp.recv.side_effect = [b'{"id":1,"result":"OK"}{"method":"Player.OnPlay","data":"\xc3', TimeoutError()]
+        Kodi("127.0.0.1", 9090).play(8090, "/hls/capture/tab.m3u8")
+        self.assertEqual(tcp.recv.call_count, 1)
+
+    def test_notification_continuation_does_not_hide_the_next_reply(self):
+        tcp = self.connect.return_value.__enter__.return_value
+        tcp.recv.side_effect = [
+            b'{"id":1,"result":{"item":{"file":"/video"}}}{"method":"Player.OnPlay","data":"\xc3',
+            b'\xa9"}{"id":1,"result":{"speed":1}}',
+            b'{"id":1,"result":{"Player.Process(videodecoder)":"d\xc3',
+            b'\xa9coder"}}',
+            b"",
+        ]
+        stats = Kodi("127.0.0.1", 9090).telemetry("/video")
+        self.assertEqual((stats["speed"], stats["videoDecoder"]), (1, "décoder"))
+
     def test_reports_the_configured_address_if_kodi_is_unreachable(self):
         self.connect.side_effect = ConnectionRefusedError
         with self.assertRaisesRegex(RuntimeError, r"192\.0\.2\.42:9999"):
