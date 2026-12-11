@@ -18,6 +18,7 @@ type DisplayLookup = { destination: string } & (
 )
 type ServerSettings = {
   maxMediaBytes: number
+  maxChunkBytes: number
   videoBitsPerSecond: number
   kodiHost: string
   kodiPort: number
@@ -36,6 +37,7 @@ type CaptureSession = {
   captured: MediaStream
   recorder: MediaRecorder
   sending: Promise<void>
+  maxChunkBytes: number
   queuedBytes: number
   uploadFailures: number
   options: StreamOptions
@@ -657,6 +659,7 @@ async function startCapture() {
       captured,
       recorder,
       sending: Promise.resolve(),
+      maxChunkBytes: settings.maxChunkBytes,
       queuedBytes: 0,
       uploadFailures: 0,
       options,
@@ -721,7 +724,11 @@ function queueChunk(active: CaptureSession, data: Blob) {
     return
   }
   active.sending = active.sending.then(async () => {
-    if (session === active) await request(active.path + "/data", "POST", data)
+    const limit = active.maxChunkBytes
+    for (let offset = 0; offset < data.size && session === active; offset += limit) {
+      const part = data.size <= limit ? data : data.slice(offset, offset + limit)
+      await request(active.path + "/data", "POST", part)
+    }
   }).catch(error => {
     if (session === active) {
       active.uploadFailures++
@@ -896,7 +903,10 @@ async function stopCapture(message?: string, tone = "normal", keepalive = false)
 async function initialize() {
   try {
     const config = await readJson<ServerSettings>("/api/settings")
-    if (!config.hls) throw new Error("Restart the local server and reload this page to use the new dashboard.")
+    if (!config.hls || !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0 ||
+        !Number.isSafeInteger(config.maxMediaBytes) || config.maxMediaBytes <= 0) {
+      throw new Error("Restart the local server and reload this page to use the new dashboard.")
+    }
     settings = config
     restoreSettings(config)
     settingsChanged()

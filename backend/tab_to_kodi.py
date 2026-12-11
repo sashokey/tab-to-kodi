@@ -120,6 +120,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(200, {
                 "videoBitsPerSecond": self.server.video_bitrate,
                 "maxMediaBytes": MAX_MEDIA_BYTES,
+                "maxChunkBytes": MAX_CHUNK_BYTES,
                 "kodiAddress": f"{self.server.kodi.host}:{self.server.kodi.port}",
                 "kodiHost": self.server.kodi.host,
                 "kodiPort": self.server.kodi.port,

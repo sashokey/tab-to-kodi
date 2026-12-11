@@ -85,6 +85,7 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(response["preferences"], {**first, "fps": 59.94006})
         self.assertEqual(response["videoBitsPerSecond"], 20_000_000)
+        self.assertEqual(response["maxChunkBytes"], 24 * 1024 * 1024)
 
     def test_rejects_invalid_values_without_overwriting_saved_preferences(self):
         server = self.server()

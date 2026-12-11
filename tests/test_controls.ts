@@ -49,7 +49,7 @@ class Element {
   }
 }
 
-function page({ surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
+function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   stopFailure = "", firstPlayStatus = 502,
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
@@ -153,7 +153,7 @@ function page({ surface = "browser", includeAudio = true, legacyServer = false, 
           Object.assign(preferences, changes)
           return new Response(null, { status: 204 })
         }
-        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
+        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, maxChunkBytes, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
       case "/api/display-scale": return ok({ scale: displayScale })
       case "/api/kodi-display": {
         const mode = await readDisplay(JSON.parse(String(options.body)))
@@ -1090,4 +1090,22 @@ test("Reject an unaffordable HLS window before opening the capture picker", asyn
   assert.equal(ui.recorderStarts.length, 1)
   const request = ui.requests.find(r => r.url === "/api/session")
   assert.equal(JSON.parse(String(request?.options.body)).videoBitsPerSecond, 20_000_000)
+})
+
+test("A large MP4 blob is split into ordered uploads before the next blob", async () => {
+  const ui = page({ maxChunkBytes: 4 })
+  await wait()
+  await ui.controls("start").click()
+  ui.emit(new Blob(["abcdefghi"]))
+  ui.emit(new Blob(["jklm"]))
+  await wait()
+  const pieces = ui.requests.filter(req => req.url.endsWith("/data"))
+  assert.deepEqual(await Promise.all(pieces.map(req => (req.options.body as Blob).text())), ["abcd", "efgh", "i", "jklm"])
+  assert.equal(ui.stoppedTracks, 0)
+})
+
+test("An invalid server upload limit cannot start the recorder", async () => {
+  const ui = page({ maxChunkBytes: 0 })
+  await wait()
+  assert.equal(ui.controls("start").disabled, true)
 })
