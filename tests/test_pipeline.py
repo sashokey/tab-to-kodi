@@ -152,7 +152,8 @@ class PipelineTest(unittest.TestCase):
             )
             with source.open("rb") as media:
                 for part in iter(lambda: media.read(4096), b""):
-                    self.assertEqual(self.request("POST", path + "/data", part)[0], 204)
+                    status, detail = self.request("POST", path + "/data", part)
+                    self.assertEqual(status, 204, detail)
             deadline = time.monotonic() + 8
             while time.monotonic() < deadline:
                 _, body = self.request("GET", path)

@@ -2,6 +2,7 @@ import io
 import shutil
 import subprocess
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from types import SimpleNamespace
@@ -13,13 +14,39 @@ from sessions import Ended, Sessions
 from tab_to_kodi import AppServer
 
 
-class ShutdownTest(unittest.TestCase):
-    def test_application_shutdown_accepts_the_last_large_segment(self):
-        class LoopbackServer(AppServer):
-            def server_bind(self):
-                self.server_address = ("127.0.0.1", 0)
-                super().server_bind()
+class LoopbackServer(AppServer):
+    def server_bind(self):
+        self.server_address = ("127.0.0.1", 0)
+        super().server_bind()
 
+
+class ShutdownTest(unittest.TestCase):
+    def test_buffered_mp4_survives_a_delayed_http_listener(self):
+        ffmpeg = shutil.which("ffmpeg")
+        clip = subprocess.check_output([
+            ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=size=320x180:rate=10:duration=12",
+            "-c:v", "libx264", "-threads:v", "1", "-g", "10", "-sc_threshold", "0",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
+        ], timeout=5)
+        with LoopbackServer(0, ffmpeg, Kodi("127.0.0.1", 9090), 20_000_000) as app:
+            stream = app.sessions.start({"segmentSeconds": 1.8, "playlistSize": 3, "startBufferSeconds": 5})
+            stream.upload(clip)
+            time.sleep(0.15)
+            worker = threading.Thread(target=app.serve_forever, args=(0.02,))
+            worker.start()
+            try:
+                deadline = time.monotonic() + 3
+                while not stream.process_error() and not stream.has_start_buffer() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertIsNone(stream.process_error())
+                self.assertTrue(stream.has_start_buffer())
+            finally:
+                app.shutdown()
+                worker.join(timeout=3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(stream.encoder.returncode, 0)
+
+    def test_application_shutdown_accepts_the_last_large_segment(self):
         ffmpeg = shutil.which("ffmpeg")
         clip = subprocess.check_output([
             ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10",

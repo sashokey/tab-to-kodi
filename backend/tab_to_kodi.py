@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import signal
+import socket
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -30,6 +31,8 @@ STATIC = {
 
 
 class AppServer(ThreadingHTTPServer):
+    request_queue_size = socket.SOMAXCONN
+
     def __init__(self, port, ffmpeg, kodi, video_bitrate, preferences_path=DEFAULT_PATH):
         self.ffmpeg = ffmpeg
         self.kodi = kodi
