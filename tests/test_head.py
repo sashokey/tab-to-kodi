@@ -208,6 +208,34 @@ class DisplayScaleTest(unittest.TestCase):
         self.assertEqual(self.request({"x": 1, "y": 25}, origin="https://example.test")[0], 403)
 
 
+class ControlAddressTest(unittest.TestCase):
+    def request(self, port, host, origin=None):
+        with MemoryAppServer(port, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000) as app:
+            headers = f"Host: {host}\r\n"
+            if origin:
+                headers += f"Origin: {origin}\r\n"
+                request = MemoryConnection("/api/session/check", "POST", headers)
+            else:
+                request = MemoryConnection("/", "GET", headers)
+            Handler(request, ("127.0.0.1", 0), app)
+            return int(request.output.split()[1])
+
+    def test_default_http_port(self):
+        for name in ("127.0.0.1", "localhost"):
+            for host in (name, name + ":80"):
+                with self.subTest(host=host):
+                    self.assertEqual(self.request(80, host), 200)
+                    self.assertEqual(self.request(80, host, "http://" + name), 204)
+                    self.assertEqual(self.request(80, host, "http://" + name + ":80"), 204)
+
+    def test_implicit_port_does_not_relax_origin_checks(self):
+        self.assertEqual(self.request(8090, "localhost"), 403)
+        self.assertEqual(self.request(80, "localhost:8090"), 403)
+        for origin in ("http://127.0.0.1", "http://localhost:81", "https://localhost", "http://example.test"):
+            with self.subTest(origin=origin):
+                self.assertEqual(self.request(80, "localhost", origin), 403)
+
+
 class SessionDeliveryTest(unittest.TestCase):
     def setUp(self):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)

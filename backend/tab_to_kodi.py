@@ -246,11 +246,15 @@ class Handler(HttpHandler):
     def require_local_page(self):
         host = self.headers.get("Host", "")
         port = self.server.server_port
-        if self.client_address[0] != "127.0.0.1" or host not in (
-            f"127.0.0.1:{port}", f"localhost:{port}"
-        ):
+        name = host.partition(":")[0]
+        if self.client_address[0] != "127.0.0.1" or name not in ("127.0.0.1", "localhost"):
             raise RequestError(403, "Open the control page on the Mac at 127.0.0.1.")
-        if self.command == "POST" and self.headers.get("Origin") != f"http://{host}":
+        authorities = {f"{name}:{port}"}
+        if port == 80:
+            authorities.add(name)
+        if host not in authorities:
+            raise RequestError(403, "Invalid local port.")
+        if self.command == "POST" and self.headers.get("Origin") not in {f"http://{value}" for value in authorities}:
             raise RequestError(403, "Invalid origin.")
 
     def receive_hls(self):
