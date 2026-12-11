@@ -31,7 +31,7 @@ class KodiPlayback {
     monitor.polling = true
     let playback: Playback | null
     try {
-      playback = (await Server.readJson<{ playback: Playback | null }>(this.path + "/kodi")).playback
+      playback = (await Server.readJson(this.path + "/kodi", Responses.playback)).playback
     } catch {
       playback = null
     } finally {

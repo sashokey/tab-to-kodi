@@ -1,5 +1,5 @@
 namespace Server {
-  function isRecord(value: unknown): value is Record<string, unknown> {
+  export function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value)
   }
 
@@ -22,9 +22,11 @@ namespace Server {
     return response
   }
 
-  export async function readJson<T>(path: string, method = "GET", body?: BodyInit): Promise<T> {
+  export async function readJson<T>(path: string, accepts: (data: unknown) => data is T,
+    method = "GET", body?: BodyInit): Promise<T> {
     const response = await request(path, method, body)
     const data: unknown = await response.json()
-    return data as T
+    if (!accepts(data)) throw new Error("Invalid server response. Restart the local server and reload this page.")
+    return data
   }
 }

@@ -49,7 +49,7 @@ namespace Capture {
       const videoTrack = await TabVideo.verify(captured, options, starting.cancel.signal, windowFrameSizes)
       if (state !== starting) return
       const recorder = new MediaRecorder(captured, { mimeType, ...options.recorder })
-      const { id } = await Server.readJson<{ id: string }>("/api/session", "POST", request)
+      const { id } = await Server.readJson("/api/session", Responses.session, "POST", request)
       const path = "/api/session/" + id
       if (state !== starting) {
         await Server.request(path + "/stop", "POST", undefined, { keepalive: true })
@@ -139,7 +139,7 @@ namespace Capture {
     if (current() !== active || active.polling) return
     active.polling = true
     try {
-      const state = await Server.readJson<StreamStatus>(active.path)
+      const state = await Server.readJson(active.path, Responses.status)
       if (current() !== active) return
       if (state.error) {
         await stopCapture(state.error, "error")

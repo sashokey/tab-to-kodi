@@ -82,7 +82,7 @@ namespace SourceWindow {
       const { size } = requested
       const { availLeft, availTop } = window.screen as Screen & { availLeft: number; availTop: number }
       const point = JSON.stringify({ x: availLeft + 1, y: availTop + 1 })
-      const { scale } = await Server.readJson<{ scale: number }>("/api/display-scale", "POST", point)
+      const { scale } = await Server.readJson("/api/display-scale", Responses.scale, "POST", point)
       const { width, height } = popupSize(size, scale)
       if (refresh && navigator.userActivation?.isActive === false) {
         show("Kodi display mode is ready. Click Open Window.")

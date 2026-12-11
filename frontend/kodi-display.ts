@@ -32,7 +32,7 @@ class KodiDisplay {
     this.changed()
     let result: DisplayLookup
     try {
-      const size = await Server.readJson<KodiDisplayMode>("/api/kodi-display", "POST", JSON.stringify(address))
+      const size = await Server.readJson("/api/kodi-display", Responses.display, "POST", JSON.stringify(address))
       result = { destination, state: "ready", size, checkedAt: performance.now() }
     } catch (error) {
       result = { destination, state: "error", message: errorMessage(error) }

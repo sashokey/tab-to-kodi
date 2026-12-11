@@ -77,7 +77,10 @@ class Element {
   }
 }
 
-function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
+const captureId = "a".repeat(32)
+const capturePath = "/api/session/" + captureId
+
+function page({ sessionId = captureId, overrideStatus = {} as Record<string, unknown>, maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   overrideSettings = {} as Record<string, unknown>, upload = async () => {},
   stopFailure = "", firstPlayStatus = 502, retryFailure = false,
@@ -202,20 +205,21 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
       case "/api/session/check": return preflight(String(options.body))
       case "/api/session":
         await createSession()
-        return ok({ id: "capture" })
-      case "/api/session/capture": return ok({
+        return ok({ id: sessionId })
+      case capturePath: return ok({
         ready: true, averageMbps: 17.5, bufferSeconds: 6, peakSegmentMbps: 21.3, segmentCount: 3,
         latest: { measuredFps: 59.97, videoMbps: 18.1, audioMbps: 0.19, overheadMbps: 0.5,
           videoFrames: 120, keyFrames: 1, longVideoGaps: 0, corruptPackets: 0, demuxWarnings: 0,
           video: { codec_name: "h264", width: 1920, height: 1018 } },
         transfer: { segmentsServed: 4, missingSegments: 0, interruptedSegments: 0 },
+        ...overrideStatus,
       })
-      case "/api/session/capture/kodi": return ok({ playback: await readPlayback() })
-      case "/api/session/capture/data": await upload(); return new Response(null, { status: 204 })
-      case "/api/session/capture/stop": return stopFailure
+      case capturePath + "/kodi": return ok({ playback: await readPlayback() })
+      case capturePath + "/data": await upload(); return new Response(null, { status: 204 })
+      case capturePath + "/stop": return stopFailure
         ? new Response(JSON.stringify({ error: stopFailure }), { status: 500 })
         : new Response(null, { status: 204 })
-      case "/api/session/capture/play":
+      case capturePath + "/play":
         playCount++
         if (playCount === 1 && firstPlayStatus === 409) {
           return new Response(JSON.stringify({ error: "Waiting for enough HLS video to start." }), { status: 409 })
@@ -520,6 +524,55 @@ test("Turning off tab audio still starts a video capture", async () => {
   assert.equal(ui.captureOptions[0].audio, false)
   assert.equal(ui.recorderOptions[0].audioBitsPerSecond, undefined)
   assert.deepEqual(ui.recorderStarts, [500])
+})
+
+test("Malformed settings cannot enable capture", async () => {
+  for (const overrideSettings of [{ hls: {} }, { kodiRanges: [[1]] }, { kodiPort: "9090" }, { httpPort: 0 }]) {
+    const ui = page({ overrideSettings })
+    await wait()
+    assert.equal(ui.controls("start").disabled, true)
+    assert.match(ui.controls("status").textContent, /Restart/)
+  }
+})
+
+test("An invalid server ID releases the picker without recording", async () => {
+  const ui = page({ sessionId: "unknown" })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 0)
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.controls("status").dataset.tone, "error")
+})
+
+test("Invalid readiness or metrics cannot open a stream in Kodi", async () => {
+  for (const overrideStatus of [{ ready: "false" }, { latest: { video: { width: "large" } } }, { transfer: [] }]) {
+    const ui = page({ overrideStatus })
+    await wait()
+    await ui.controls("start").click()
+    await ui.tick()
+    assert.equal(ui.requests.filter(req => req.url.endsWith("/play")).length, 0)
+    assert.equal(ui.stoppedTracks, 2)
+  }
+})
+
+test("Invalid playback values leave playback unconfirmed", async () => {
+  const ui = page({ firstPlayStatus: 200, readPlayback: async () => ({ speed: "0" }) })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await wait()
+  assert.match(ui.controls("status").textContent, /unconfirmed/)
+})
+
+test("Invalid display scale or refresh rate cannot open a window", async () => {
+  const badScale = page({ displayScale: -1 })
+  const badRate = page({ preferences: { source: "new", "match-kodi-display": true },
+    readDisplay: async () => ({ width: 1920, height: 1080, fps: 0 }) })
+  await wait()
+  await chooseWindow(badScale)
+  assert.equal(badScale.openRequests.length, 0)
+  assert.equal(badRate.controls("open-window").disabled, true)
+  assert.equal(badRate.controls("retry-kodi-display").hidden, false)
 })
 
 test("An older running server shows the restart action", async () => {

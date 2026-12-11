@@ -1,10 +1,11 @@
 type Stat = string | number | null | undefined
 
 const CAPTURE_SIZE_FIELDS = ["max-width", "max-height"] as const
-const FIELD_IDS = [
-  ...CAPTURE_SIZE_FIELDS, "fps", "video-mbps", "audio-kbps", "send-audio", "mute-local", "match-kodi-display",
-  "kodi-host", "kodi-port", "keyframe-ms", "chunk-ms", "segment-seconds", "playlist-size", "start-buffer",
+const NUMERIC_FIELDS = [
+  ...CAPTURE_SIZE_FIELDS, "fps", "video-mbps", "audio-kbps", "kodi-port", "keyframe-ms", "chunk-ms",
+  "segment-seconds", "playlist-size", "start-buffer",
 ] as const
+const FIELD_IDS = [...NUMERIC_FIELDS, "send-audio", "mute-local", "match-kodi-display", "kodi-host"] as const
 const STAT_IDS = [
   "measured-fps", "bitrate", "captured-video", "captured-audio", "local-audio", "recorder-format", "recorder-targets",
   "queued", "ingested", "upload-errors", "window-size", "peak-rate", "segment", "video-format", "audio-format",

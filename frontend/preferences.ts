@@ -98,18 +98,4 @@ namespace Preferences {
     if (typeof saved["window-url"] === "string") controls["window-url"].value = saved["window-url"]
     showStat("server-info", "Mac HTTP port " + config.httpPort + " · H.264/AAC stream copy")
   }
-
-  export function checkConfig(config: ServerSettings) {
-    const validRules = FIELD_IDS.every(id => {
-      if (controls[id].type !== "number") return true
-      const rule = config.numberRules?.[id]
-      return rule && Number.isFinite(rule.min) && Number.isFinite(rule.max) && rule.min <= rule.max &&
-        (rule.step === "any" || (Number.isFinite(rule.step) && rule.step > 0))
-    })
-    if (!config.hls || !validRules || !Array.isArray(config.kodiRanges) ||
-        !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0 ||
-        !Number.isSafeInteger(config.maxQueueBytes) || config.maxQueueBytes <= 0) {
-      throw new Error("Restart the local server and reload this page to use the new dashboard.")
-    }
-  }
 }

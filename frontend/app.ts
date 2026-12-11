@@ -25,8 +25,7 @@ function settingsChanged() {
 
 async function initialize() {
   try {
-    const config = await Server.readJson<ServerSettings>("/api/settings")
-    Preferences.checkConfig(config)
+    const config = await Server.readJson("/api/settings", Responses.settings)
     settings = config
     Preferences.restoreSettings(config)
     settingsChanged()

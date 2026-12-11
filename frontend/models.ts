@@ -90,13 +90,13 @@ type StreamStatus = {
   transfer?: Transfer
 }
 type Playback = {
-  time?: { hours?: number; minutes?: number; seconds?: number }
+  time?: { hours?: number; minutes?: number; seconds?: number } | null
   cachePercent?: number | null
   speed?: number | null
-  video?: Video
+  video?: Video | null
   fps?: string | null
   videoDecoder?: string | null
-  audio?: Audio
+  audio?: Audio | null
   audioDecoder?: string | null
   audioSampleRate?: string | null
   audioLayout?: string | null
