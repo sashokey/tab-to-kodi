@@ -67,6 +67,7 @@ class Element {
 
 function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
+  overrideSettings = {} as Record<string, unknown>, upload = async () => {},
   stopFailure = "", firstPlayStatus = 502, retryFailure = false,
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
@@ -173,7 +174,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
           Object.assign(preferences, changes)
           return new Response(null, { status: 204 })
         }
-        return ok({ ...defaults, maxChunkBytes, preferences })
+        return ok({ ...defaults, maxChunkBytes, preferences, ...overrideSettings })
       case "/api/display-scale": return ok({ scale: displayScale })
       case "/api/kodi-display": {
         const mode = await readDisplay(JSON.parse(String(options.body)))
@@ -190,7 +191,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
         transfer: { segmentsServed: 4, missingSegments: 0, interruptedSegments: 0 },
       })
       case "/api/session/capture/kodi": return ok({ playback: await readPlayback() })
-      case "/api/session/capture/data": return new Response(null, { status: 204 })
+      case "/api/session/capture/data": await upload(); return new Response(null, { status: 204 })
       case "/api/session/capture/stop": return stopFailure
         ? new Response(JSON.stringify({ error: stopFailure }), { status: 500 })
         : new Response(null, { status: 204 })
@@ -1185,4 +1186,27 @@ test("The real form limits reject oversize windows and off-step values", async (
   }
   ui.controls("fps").value = "59.94006"
   assert.equal(ui.controls("fps").reportValidity(), true)
+})
+
+test("A missing numeric rule keeps the control page disabled", async () => {
+  const ui = page({ overrideSettings: { numberRules: {} } })
+  await wait()
+  assert.equal(ui.controls("start").disabled, true)
+  assert.match(ui.controls("status").textContent, /Restart/)
+})
+
+test("Closing an upload queue discards remaining slices and later blobs", async () => {
+  let release!: () => void
+  const first = new Promise<void>(resolve => { release = resolve })
+  const ui = page({ maxChunkBytes: 2, upload: () => first })
+  await wait()
+  await ui.controls("start").click()
+  ui.emit(new Blob(["abcd"]))
+  ui.emit(new Blob(["ef"]))
+  await wait()
+  await ui.controls("stop").click()
+  release()
+  await wait()
+  assert.equal(ui.requests.filter(r => r.url.endsWith("/data")).length, 1)
+  assert.equal(ui.stoppedTracks, 2)
 })

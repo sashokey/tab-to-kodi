@@ -2,10 +2,28 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "none",
-    "lib": ["ES2022", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
     "types": [],
     "strict": true,
-    "noEmitOnError": true
+    "noEmitOnError": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
   },
-  "files": ["frontend/app.ts"]
+  "files": [
+    "frontend/models.ts",
+    "frontend/server.ts",
+    "frontend/controls.ts",
+    "frontend/preferences.ts",
+    "frontend/source-window.ts",
+    "frontend/tab-video.ts",
+    "frontend/options.ts",
+    "frontend/uploads.ts",
+    "frontend/dashboard.ts",
+    "frontend/playback.ts",
+    "frontend/capture.ts",
+    "frontend/app.ts"
+  ]
 }

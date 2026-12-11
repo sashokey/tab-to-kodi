@@ -12,7 +12,7 @@ command -v ffprobe >/dev/null
 export CLANG_MODULE_CACHE_PATH="$scratch/cache"
 ./node_modules/.bin/tsc -p tsconfig.web.json --noEmit
 ./node_modules/.bin/tsc -p tsconfig.tests.json --noEmit
-node scripts/check-types.mts frontend/app.ts tests/test_controls.ts scripts/check-types.mts
+node scripts/check-types.mts frontend/*.ts tests/test_controls.ts scripts/check-types.mts
 xcrun swiftc -swift-version 5 native/Runtime.swift native/BackendProcess.swift native/ControlMenu.swift tests/LauncherTests.swift \
     -o "$scratch/launcher-tests"
 "$scratch/launcher-tests"
