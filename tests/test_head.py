@@ -422,6 +422,26 @@ class HlsUploadTest(unittest.TestCase):
     def test_ffmpeg_sends_loopback_uploads_directly(self):
         self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))
 
+    def test_terminal_failure_rejects_source(self):
+        self.process.poll.return_value = None
+        self.stream.hls = HlsBuffer(3, max_media_bytes=3)
+        status, _, body = self.request("PUT", "segment-000000.ts", "Content-Length: 4\r\n", b"four")
+        self.assertEqual(status, 413)
+        last_upload = self.stream.last_upload
+        with self.assertRaisesRegex(ValueError, "memory limit"):
+            self.stream.upload(b"received before failure")
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 1\r\n"
+        source = MemoryConnection("/api/session/" + self.stream.id + "/data", "POST", headers, b"x")
+        with patch.object(source.input, "read", wraps=source.input.read) as read:
+            Handler(source, ("127.0.0.1", 0), self.server)
+        read.assert_not_called()
+        head, error = source.output.split(b"\r\n\r\n", 1)
+        self.assertEqual((int(head.split()[1]), error), (503, body))
+        self.assertEqual(self.stream.last_upload, last_upload)
+        self.process.stdin.write.assert_not_called()
+        transfer = self.stream.telemetry.transfer()
+        self.assertEqual((transfer["ingestedBytes"], transfer["uploadErrors"]), (0, 1))
+
     def test_caps_media_bytes(self):
         self.stream.hls = HlsBuffer(3, max_media_bytes=5)
         self.put("segment-000001.ts", b"1234")

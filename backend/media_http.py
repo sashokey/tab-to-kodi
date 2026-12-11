@@ -100,6 +100,11 @@ def receive_chunk(stream, headers, source):
         stream.telemetry.record(uploadErrors=1)
         raise RequestError(413, "The capture chunk is too large or empty.")
     try:
+        stream.check_upload()
+    except ValueError as error:
+        stream.telemetry.record(uploadErrors=1)
+        raise RequestError(503, str(error)) from error
+    try:
         data = source.read(size)
     except CONNECTION_ERRORS:
         stream.telemetry.record(uploadErrors=1)

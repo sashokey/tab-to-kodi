@@ -85,10 +85,16 @@ class Stream:
                 raise Buffering("Waiting for enough HLS video to start.")
         self.kodi.play(self._port, self.playlist_path, self._active_playback)
 
+    def check_upload(self):
+        if self._closed:
+            raise ValueError("This capture has ended.")
+        error = self.hls.error
+        if error:
+            raise ValueError(error)
+
     def upload(self, data):
         with self._source_lock:
-            if self._closed:
-                raise ValueError("This capture has ended.")
+            self.check_upload()
             self.last_upload = time.monotonic()
             self._process.stdin.write(data)
             self._process.stdin.flush()
