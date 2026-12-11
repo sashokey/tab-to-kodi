@@ -10,11 +10,20 @@ def bitrate(byte_count, seconds):
     return round(byte_count * 8 / seconds / 1_000_000, 3) if seconds else None
 
 
+def probe_records(report, key):
+    rows = report.get(key, [])
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"Invalid ffprobe {key}.")
+    return rows
+
+
 def packet_stats(report, seconds, total_bytes, warnings):
-    packets = report.get("packets", [])
+    if not isinstance(report, dict):
+        raise ValueError("Invalid ffprobe report.")
+    packets = probe_records(report, "packets")
     video = [packet for packet in packets if packet["codec_type"] == "video"]
     audio = [packet for packet in packets if packet["codec_type"] == "audio"]
-    streams = {stream["codec_type"]: stream for stream in report.get("streams", [])}
+    streams = {stream["codec_type"]: stream for stream in probe_records(report, "streams")}
     video_bytes = sum(int(packet["size"]) for packet in video)
     audio_bytes = sum(int(packet["size"]) for packet in audio)
     pts = sorted(float(packet["pts_time"]) for packet in video if packet.get("pts_time") not in (None, "N/A"))
@@ -116,6 +125,6 @@ class Telemetry:
             )
             report = json.loads(result.stdout)
             sample = packet_stats(report, segment.seconds, segment.size, len(result.stderr.splitlines()))
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, TypeError, OverflowError, subprocess.SubprocessError):
             return None
         return {"segment": segment.name, **sample}

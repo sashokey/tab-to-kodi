@@ -33,6 +33,12 @@ class TelemetryTest(unittest.TestCase):
 
 
 class ProbeTest(unittest.TestCase):
+    def test_malformed_stream_records_are_rejected_before_sampling(self):
+        from telemetry import packet_stats
+        for report in (None, [], {"streams": [None]}, {"packets": 3}):
+            with self.subTest(report=report), self.assertRaises(ValueError):
+                packet_stats(report, 1, 188, 0)
+
     def test_slow_inspection_never_blocks_status_and_skips_superseded_work(self):
         from kodi import Kodi
         from pipeline import HlsSettings, Stream
@@ -45,8 +51,8 @@ class ProbeTest(unittest.TestCase):
             if len(inspected) == 1:
                 entered.set()
                 release.wait(3)
-            else:
-                completed.set()
+                return SimpleNamespace(stdout=b"null", stderr=b"")
+            completed.set()
             return SimpleNamespace(stdout=b"{}", stderr=b"")
 
         with patch("pipeline.subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
