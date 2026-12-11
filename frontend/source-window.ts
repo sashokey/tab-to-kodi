@@ -27,8 +27,8 @@ namespace SourceWindow {
 
   function displayStatus(lookup: DisplayLookup | undefined): string {
     if (lookup?.state === "ready") {
-      const rate = Number(lookup.mode.fps.toFixed(2))
-      return "Kodi display: " + resolution(lookup.mode) + " at " + rate + " Hz"
+      const rate = Number(lookup.size.fps.toFixed(2))
+      return "Kodi display: " + resolution(lookup.size) + " at " + rate + " Hz"
     }
     if (lookup?.state === "error") return lookup.message
     if (!validDestination(kodiDestination())) return "Enter a local Kodi IPv4 address and TCP port."
@@ -48,7 +48,7 @@ namespace SourceWindow {
   export function requestedWindow(): WindowCapture | undefined {
     if (!usesKodiDisplay()) return { source: "manual", size: captureSize() }
     const lookup = display.current(kodiDestination())
-    if (lookup?.state === "ready") return { source: "kodi", size: lookup.mode }
+    if (lookup?.state === "ready") return { source: "kodi", size: lookup.size, checkedAt: lookup.checkedAt }
   }
 
   export function matchingWindow(): WindowCapture | undefined {
@@ -63,7 +63,7 @@ namespace SourceWindow {
     if (!settings || opening || !controls["source-new"].checked) return
     let requested = requestedWindow()
     if (!requested) return
-    const refresh = requested.source === "kodi" && display.needsRefresh(requested.size, lastOpenedKodiMode)
+    const refresh = requested.source === "kodi" && display.needsRefresh(requested, lastOpenedKodiMode)
     if (refresh) {
       const destination = destinationKey(kodiDestination())
       display.reset()

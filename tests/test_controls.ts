@@ -698,6 +698,17 @@ test("A second Open Window waits for the current Kodi mode", async () => {
   assert.equal(ui.openRequests[1]?.features, "popup,width=1280,height=777")
 })
 
+for (const age of [9999, 10000]) {
+  test("First Open Window checks the Kodi display age at " + age + " ms", async () => {
+    const ui = page({ preferences: { source: "new", "match-kodi-display": true } })
+    await wait()
+    ui.advanceTime(age)
+    await ui.controls("open-window").click()
+    assert.equal(ui.requests.filter(req => req.url === "/api/kodi-display").length, age === 10000 ? 2 : 1)
+    assert.equal(ui.openRequests.length, 1)
+  })
+}
+
 test("The first Open Window refreshes an older Kodi mode before sizing the popup", async () => {
   let mode = { width: 1920, height: 1080, fps: 60 }
   const ui = page({ preferences: { source: "new", "match-kodi-display": true },

@@ -1,5 +1,5 @@
 type DisplayLookup = { destination: string } & (
-  { state: "loading" } | { state: "ready"; mode: KodiDisplayMode; checkedAt: number } | { state: "error"; message: string }
+  { state: "loading" } | ({ state: "ready" } & TimedDisplay) | { state: "error"; message: string }
 )
 
 function destinationKey({ kodiHost, kodiPort }: KodiDestination): string {
@@ -20,9 +20,8 @@ class KodiDisplay {
     this.lookup = undefined
   }
 
-  needsRefresh(mode: KodiDisplayMode, lastOpened?: KodiDisplayMode) {
-    return mode === lastOpened || this.lookup?.state !== "ready" ||
-      performance.now() - this.lookup.checkedAt >= KodiDisplay.maxAgeMs
+  needsRefresh({ size, checkedAt }: TimedDisplay, lastOpened?: KodiDisplayMode) {
+    return size === lastOpened || performance.now() - checkedAt >= KodiDisplay.maxAgeMs
   }
 
   async load(address: KodiDestination) {
@@ -33,8 +32,8 @@ class KodiDisplay {
     this.changed()
     let result: DisplayLookup
     try {
-      const mode = await Server.readJson<KodiDisplayMode>("/api/kodi-display", "POST", JSON.stringify(address))
-      result = { destination, state: "ready", mode, checkedAt: performance.now() }
+      const size = await Server.readJson<KodiDisplayMode>("/api/kodi-display", "POST", JSON.stringify(address))
+      result = { destination, state: "ready", size, checkedAt: performance.now() }
     } catch (error) {
       result = { destination, state: "error", message: errorMessage(error) }
     }

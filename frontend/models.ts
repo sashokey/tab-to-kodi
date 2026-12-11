@@ -9,7 +9,8 @@ type WindowFrameSizes = { expected: FrameSize; alternate?: FrameSize }
 
 type KodiDestination = { kodiHost: string; kodiPort: number }
 type KodiDisplayMode = FrameSize & { fps: number }
-type WindowCapture = { source: "manual"; size: FrameSize } | { source: "kodi"; size: KodiDisplayMode }
+type TimedDisplay = { size: KodiDisplayMode; checkedAt: number }
+type WindowCapture = { source: "manual"; size: FrameSize } | ({ source: "kodi" } & TimedDisplay)
 
 type NumberRule = { min: number; max: number; step: number | "any" }
 type ServerSettings = {
