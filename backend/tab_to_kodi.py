@@ -6,6 +6,7 @@ import signal
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 from capture_limits import NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
@@ -55,7 +56,7 @@ class AppServer(ThreadingHTTPServer):
         return Stream(self.ffmpeg, settings, kodi, self.server_port)
 
     def service_actions(self):
-        self.sessions.expire()
+        self.sessions.expire(lambda finish: Thread(target=finish).start())
 
     def server_close(self):
         try:
@@ -224,7 +225,7 @@ class Handler(HttpHandler):
         if not match:
             raise RequestError(404, "Not found.")
         stream_id, filename = match.groups()
-        stream = self.server.sessions.get(stream_id)
+        stream = self.server.sessions.get_for_hls(stream_id)
         HlsUpload(self.headers, self.rfile).receive(stream.hls, filename)
         self.reply(204)
 

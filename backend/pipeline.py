@@ -122,6 +122,8 @@ class Stream:
 
     def upload(self, data):
         with self._source_lock:
+            if self._closed:
+                raise ValueError("This capture has ended.")
             self.last_upload = time.monotonic()
             self._process.stdin.write(data)
             self._process.stdin.flush()
@@ -161,21 +163,34 @@ class Stream:
             "transfer": self.telemetry.transfer(),
         }
 
-    def close(self):
-        with self._play_lock:
-            self._closed = True
-        if self._process.poll() is None:
+    def _end_input(self):
+        try:
+            self._process.stdin.close()
+        except BrokenPipeError:
+            pass
+
+    def _finish_process(self):
+        if self._source_lock.acquire(blocking=False):
+            try:
+                self._end_input()
+            finally:
+                self._source_lock.release()
+        elif self._process.poll() is None:
             self._process.terminate()
+        if self._process.poll() is None:
             try:
                 self._process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()
         with self._source_lock:
-            try:
-                self._process.stdin.close()
-            except BrokenPipeError:
-                pass
-            self._errors.close()
+            if not self._process.stdin.closed:
+                self._end_input()
+
+    def close(self):
+        with self._play_lock:
+            self._closed = True
+        self._finish_process()
+        self._errors.close()
         self.telemetry.close()
         self.hls.close()
