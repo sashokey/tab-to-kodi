@@ -7,7 +7,7 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from hls import HlsBuffer, PLAYLIST_NAME, MICROSECONDS_PER_SECOND, microseconds, window_seconds
+from hls import MAX_MEDIA_BYTES, HlsBuffer, PLAYLIST_NAME, MICROSECONDS_PER_SECOND, microseconds, window_seconds
 from sessions import Ended
 from telemetry import Telemetry, bitrate
 
@@ -19,12 +19,19 @@ class HlsSettings:
     start_buffer_seconds: float = 5.5
 
     @classmethod
-    def from_request(cls, settings):
+    def from_request(cls, settings, default_bitrate=20_000_000):
         defaults = cls()
         segment = numeric_setting(settings, "segmentSeconds", defaults.segment_seconds, 1, 10)
         window = numeric_setting(settings, "playlistSize", defaults.playlist_size, 3, 20, int)
         limit = microseconds(segment) * window / MICROSECONDS_PER_SECOND
         startup = numeric_setting(settings, "startBufferSeconds", defaults.start_buffer_seconds, 1, limit)
+        video = numeric_setting(settings, "videoBitsPerSecond", default_bitrate, 1_000_000, 100_000_000, int)
+        audio = numeric_setting(settings, "audioBitsPerSecond", 0, 0, 320_000, int)
+        keyframe = numeric_setting(settings, "keyframeMs", 2000, 500, 6000, int)
+        seconds = max(segment, keyframe / 1000)
+        live_and_retained = window + (window + 1)
+        if (live_and_retained + 1) * seconds * (video + audio) > MAX_MEDIA_BYTES * 8:
+            raise ValueError("The estimated HLS memory use is too high. Reduce the bitrate or window size.")
         return cls(segment, window, startup)
 
     def to_dict(self):

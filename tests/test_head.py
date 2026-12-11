@@ -261,8 +261,39 @@ class HlsUploadTest(unittest.TestCase):
         with self.stream.hls.window() as ((segment,), data):
             self.assertEqual((segment.name, segment.seconds, segment.size, data), (name, 1.8, 5, b"abcde"))
 
-    def test_retains_four_previous_segments_and_ignores_an_outdated_playlist(self):
+    def test_retains_each_removed_segment_for_its_longest_window_plus_its_duration(self):
+        with patch("time.monotonic") as clock:
+            clock.return_value = 0
+            self.stream.hls = HlsBuffer(8)
+            for number in range(1, 14):
+                clock.return_value = number * 2
+                self.put(f"segment-{number:06d}.ts", b"media")
+                self.put("tab.m3u8", self.playlist(max(1, number - 7), number).replace(b"1.8,", b"2,"))
+            clock.return_value = 35.99
+            self.assertEqual(self.request("GET", "segment-000001.ts")[2], b"media")
+            clock.return_value = 36
+            self.assertEqual(self.request("GET", "segment-000001.ts")[0], 404)
+            self.assertEqual(self.request("GET", "segment-000002.ts")[2], b"media")
+
+    def test_uses_the_longest_window_even_if_the_last_playlist_is_shorter(self):
+        with patch("time.monotonic") as clock:
+            clock.return_value = 0
+            for index in range(1, 5):
+                self.put(f"segment-{index:06d}.ts", b"media")
+            self.put("tab.m3u8", b"#EXTM3U\n#EXTINF:4,\nsegment-000001.ts\n#EXTINF:1,\nsegment-000002.ts\n")
+            self.put("tab.m3u8", b"#EXTM3U\n#EXTINF:1,\nsegment-000002.ts\n#EXTINF:1,\nsegment-000003.ts\n")
+            clock.return_value = 1
+            self.put("tab.m3u8", self.playlist(3, 4))
+            clock.return_value = 6.99
+            self.assertEqual(self.request("GET", "segment-000002.ts")[2], b"media")
+            clock.return_value = 7
+            self.assertEqual(self.request("GET", "segment-000002.ts")[0], 404)
+            self.assertEqual(self.request("GET", "segment-000001.ts")[2], b"media")
+
+    @patch("time.monotonic")
+    def test_retains_previous_segments_and_ignores_an_outdated_playlist(self, clock):
         for number in range(1, 10):
+            clock.return_value = 2 * number
             self.put(f"segment-{number:06d}.ts", b"media")
             self.put("tab.m3u8", self.playlist(max(1, number - 2), number))
         self.put("tab.m3u8", self.playlist(6, 8))
@@ -314,9 +345,11 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "segment-000001.ts")[2], b"1234")
         self.assertEqual(self.request("GET", "segment-000002.ts")[0], 404)
 
-    def test_reclaims_unlisted_segments_before_reaching_the_byte_limit(self):
+    @patch("time.monotonic")
+    def test_reclaims_expired_segments_before_reaching_the_byte_limit(self, clock):
         self.stream.hls = HlsBuffer(3, max_media_bytes=20)
         for number in range(1, 8):
+            clock.return_value = number * 8
             name = f"segment-{number:06d}.ts"
             headers = "Transfer-Encoding: chunked\r\n"
             self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n")[0], 204)
@@ -325,7 +358,9 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "segment-000003.ts")[0], 404)
         self.assertEqual(self.request("GET", "segment-000004.ts")[2], b"abcde")
 
-    def test_counts_an_evicted_segment_until_its_response_finishes(self):
+    @patch("time.monotonic")
+    def test_counts_an_evicted_segment_until_its_response_finishes(self, clock):
+        clock.return_value = 0
         self.stream.hls = HlsBuffer(3, max_media_bytes=40)
         for number in range(1, 8):
             self.put(f"segment-{number:06d}.ts", b"media")
@@ -334,6 +369,7 @@ class HlsUploadTest(unittest.TestCase):
         def while_sending():
             self.put("segment-000008.ts", b"media")
             self.put("tab.m3u8", self.playlist(6, 8))
+            clock.return_value = 8
             self.assertEqual(self.request("GET", "segment-000001.ts")[0], 404)
             status, _, _ = self.request("PUT", "segment-000009.ts", "Content-Length: 22\r\n", b"a" * 22)
             self.assertEqual(status, 413)
@@ -342,6 +378,14 @@ class HlsUploadTest(unittest.TestCase):
 
 
 class WindowTimingTest(unittest.TestCase):
+    def test_unaffordable_windows_never_launch_ffmpeg(self):
+        from tab_to_kodi import RequestError
+        with MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000) as app:
+            with patch("pipeline.subprocess.Popen") as process:
+                with self.assertRaisesRegex(RequestError, "memory"):
+                    app.sessions.start({"segmentSeconds": 6, "playlistSize": 8, "videoBitsPerSecond": 100_000_000})
+                process.assert_not_called()
+
     def test_exact_decimal_limit_is_accepted(self):
         from pipeline import HlsSettings
         settings = HlsSettings.from_request({"segmentSeconds": 1.4, "playlistSize": 3, "startBufferSeconds": 4.2})

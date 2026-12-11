@@ -17,6 +17,7 @@ type DisplayLookup = { destination: string } & (
   { state: "loading" } | { state: "ready"; mode: KodiDisplayMode; checkedAt: number } | { state: "error"; message: string }
 )
 type ServerSettings = {
+  maxMediaBytes: number
   videoBitsPerSecond: number
   kodiHost: string
   kodiPort: number
@@ -28,7 +29,7 @@ type StreamOptions = {
   capture: { video: MediaTrackConstraints; audio: CaptureAudio | false; selfBrowserSurface: "exclude"; monitorTypeSurfaces: "exclude" }
   recorder: RecorderOptions
   chunkMs: number
-  server: HlsSettings & KodiDestination
+  server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number }
 }
 type CaptureSession = {
   path: string
@@ -471,6 +472,9 @@ function currentOptions(captureWindow?: WindowCapture): StreamOptions {
   const hasAudio = controls["send-audio"].checked
   const fps = captureWindow?.source === "kodi" ? captureWindow.size.fps : number("fps")
   const expectedSize = captureWindow?.size
+  const videoBitsPerSecond = Math.round(number("video-mbps") * 1_000_000)
+  const audioBitsPerSecond = hasAudio ? number("audio-kbps") * 1000 : 0
+  const keyframeMs = number("keyframe-ms")
   const localMute = controls["mute-local"].checked
   const frameRate = { ideal: fps, max: fps }
   const { width, height } = captureSize()
@@ -489,13 +493,13 @@ function currentOptions(captureWindow?: WindowCapture): StreamOptions {
       monitorTypeSurfaces: "exclude",
     },
     recorder: {
-      videoBitsPerSecond: Math.round(number("video-mbps") * 1_000_000),
-      ...(hasAudio && { audioBitsPerSecond: number("audio-kbps") * 1000 }),
-      videoKeyFrameIntervalDuration: number("keyframe-ms"),
+      videoBitsPerSecond,
+      ...(hasAudio && { audioBitsPerSecond }),
+      videoKeyFrameIntervalDuration: keyframeMs,
     },
     chunkMs: number("chunk-ms"),
     server: {
-      ...kodiDestination(),
+      ...kodiDestination(), videoBitsPerSecond, audioBitsPerSecond, keyframeMs,
       segmentSeconds: number("segment-seconds"),
       playlistSize: number("playlist-size"),
       startBufferSeconds: number("start-buffer"),
@@ -598,6 +602,12 @@ function settingsChanged() {
   enableControls()
 }
 
+function estimatedMediaBytes(options: StreamOptions["server"]): number {
+  const seconds = Math.max(options.segmentSeconds, options.keyframeMs / 1000)
+  const liveAndRetained = options.playlistSize + (options.playlistSize + 1)
+  return (liveAndRetained + 1) * seconds * (options.videoBitsPerSecond + options.audioBitsPerSecond) / 8
+}
+
 async function startCapture() {
   if (!settings || changing || session) return
   const useNewWindow = controls["source-new"].checked
@@ -605,6 +615,11 @@ async function startCapture() {
   if (useNewWindow && !captureWindow) return
   if (!validateFields(FIELD_IDS)) return
   const options = currentOptions(captureWindow)
+  if (estimatedMediaBytes(options.server) > settings.maxMediaBytes) {
+    show("The estimated HLS memory use is too high. Reduce the bitrate or window size.", "error")
+    controls["playlist-size"].closest("details")?.setAttribute("open", "")
+    return
+  }
   if (!validKodiHost(options.server.kodiHost)) {
     show("Enter a local IPv4 address for Kodi.", "error")
     controls["kodi-host"].closest("details")?.setAttribute("open", "")

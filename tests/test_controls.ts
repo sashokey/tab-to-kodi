@@ -153,7 +153,7 @@ function page({ surface = "browser", includeAudio = true, legacyServer = false, 
           Object.assign(preferences, changes)
           return new Response(null, { status: 204 })
         }
-        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
+        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
       case "/api/display-scale": return ok({ scale: displayScale })
       case "/api/kodi-display": {
         const mode = await readDisplay(JSON.parse(String(options.body)))
@@ -1077,4 +1077,17 @@ test("Only a temporary buffer refusal retries automatically on a ready poll", as
     await ui.tick()
     assert.equal(ui.requests.filter(request => request.url.endsWith("/play")).length, expected)
   }
+})
+
+test("Reject an unaffordable HLS window before opening the capture picker", async () => {
+  const ui = page({ preferences: { "video-mbps": 100, "segment-seconds": 6, "playlist-size": 8 } })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /memory/)
+  ui.controls("video-mbps").value = "20"
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 1)
+  const request = ui.requests.find(r => r.url === "/api/session")
+  assert.equal(JSON.parse(String(request?.options.body)).videoBitsPerSecond, 20_000_000)
 })

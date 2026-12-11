@@ -9,7 +9,7 @@ from io import BytesIO
 from pathlib import Path
 
 from display import display_scale_at
-from hls import HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
+from hls import MAX_MEDIA_BYTES, HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
 from kodi import Kodi, local_kodi_host
 from pipeline import HlsSettings, Stream, numeric_setting
 from preferences import DEFAULT_PATH, NUMBER_RANGES, Preferences, valid_preference
@@ -55,7 +55,7 @@ class AppServer(ThreadingHTTPServer):
     def _start_stream(self, options):
         kodi = self.kodi_destination(options)
         try:
-            settings = HlsSettings.from_request(options)
+            settings = HlsSettings.from_request(options, self.video_bitrate)
         except ValueError as error:
             raise RequestError(400, str(error)) from error
         return Stream(self.ffmpeg, settings, kodi, self.server_port)
@@ -119,6 +119,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise RequestError(500, "Could not read saved settings.") from error
             self.json_reply(200, {
                 "videoBitsPerSecond": self.server.video_bitrate,
+                "maxMediaBytes": MAX_MEDIA_BYTES,
                 "kodiAddress": f"{self.server.kodi.host}:{self.server.kodi.port}",
                 "kodiHost": self.server.kodi.host,
                 "kodiPort": self.server.kodi.port,

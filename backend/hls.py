@@ -1,5 +1,6 @@
 import re
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from math import isfinite
@@ -7,7 +8,6 @@ from math import isfinite
 MICROSECONDS_PER_SECOND = 1_000_000
 PLAYLIST_NAME = "tab.m3u8"
 SEGMENT_NAME = re.compile(r"segment-([0-9]{6,19})\.ts")
-RETAINED_SEGMENTS = 4
 MAX_MEDIA_BYTES = 640 * 1024 * 1024
 MAX_PLAYLIST_BYTES = 64 * 1024
 
@@ -32,6 +32,8 @@ class Media:
     data: bytes
     readers: int = 0
     cached: bool = True
+    retain_seconds: float = 0
+    expires_at: float = 0
 
 
 class HlsLimitExceeded(ValueError):
@@ -68,7 +70,6 @@ class HlsBuffer:
     def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES):
         self._playlist_size = playlist_size
         self._max_media_bytes = max_media_bytes
-        self._max_segments = 2 * playlist_size + RETAINED_SEGMENTS
         self._lock = threading.Lock()
         self._upload_lock = threading.Lock()
         self._segments = {}
@@ -87,6 +88,12 @@ class HlsBuffer:
     def receive(self, name, read_body):
         with self._upload_lock:
             try:
+                if name != PLAYLIST_NAME:
+                    with self._lock:
+                        self._expire_media()
+                        pending = sum(not media.retain_seconds for media in self._segments.values())
+                        if name not in self._segments and pending >= 2 * self._playlist_size:
+                            raise HlsLimitExceeded()
                 body = read_body(lambda size: self._reserve_upload(name, size))
                 if not body:
                     raise ValueError("Empty HLS upload.")
@@ -107,20 +114,16 @@ class HlsBuffer:
                 if size > MAX_PLAYLIST_BYTES:
                     raise HlsLimitExceeded()
                 return
-            if name not in self._segments and len(self._segments) >= self._max_segments:
-                raise HlsLimitExceeded()
-            self._make_room(name, size)
+            if self._media_bytes + size > self._max_media_bytes:
+                self._expire_media()
+                if self._media_bytes + size > self._max_media_bytes:
+                    raise HlsLimitExceeded()
 
-    def _make_room(self, upload_name, size):
-        if self._window and self._media_bytes + size > self._max_media_bytes:
-            first = segment_number(self._window[0].name)
-            for name in sorted(self._segments, key=segment_number):
-                if segment_number(name) >= first or self._media_bytes + size <= self._max_media_bytes:
-                    break
-                if name != upload_name and not self._segments[name].readers:
-                    self._evict(name)
-        if self._media_bytes + size > self._max_media_bytes:
-            raise HlsLimitExceeded()
+    def _expire_media(self):
+        now = time.monotonic()
+        for name, media in tuple(self._segments.items()):
+            if media.expires_at and media.expires_at <= now:
+                self._evict(name)
 
     def _store(self, name, body):
         entries = playlist_entries(body, self._playlist_size) if name == PLAYLIST_NAME else None
@@ -142,7 +145,7 @@ class HlsBuffer:
         self._pending = (body, entries)
 
     def _store_segment(self, name, body):
-        if self._window and segment_number(name) < self._retention_start():
+        if self._window and segment_number(name) < segment_number(self._window[0].name):
             return
         existing = self._segments.get(name)
         if existing is None:
@@ -157,12 +160,24 @@ class HlsBuffer:
         playlist, entries = self._pending
         if not all(name in self._segments for name, _ in entries):
             return
-        self._window = tuple(Segment(name, seconds, len(self._segments[name].data)) for name, seconds in entries)
+        window = tuple(Segment(name, seconds, len(self._segments[name].data)) for name, seconds in entries)
+        duration = window_seconds(window)
+        current = {segment.name for segment in window}
+        now = time.monotonic()
+        for segment in self._window:
+            if segment.name not in current:
+                media = self._segments[segment.name]
+                media.expires_at = now + media.retain_seconds
+        for segment in window:
+            media = self._segments[segment.name]
+            media.retain_seconds = max(media.retain_seconds, duration + segment.seconds)
+            media.expires_at = 0
+        self._window = window
         self._playlist = playlist
         self._pending = None
-        start = self._retention_start()
-        for name in tuple(self._segments):
-            if segment_number(name) < start:
+        first = segment_number(window[0].name)
+        for name, media in tuple(self._segments.items()):
+            if not media.retain_seconds and segment_number(name) < first:
                 self._evict(name)
 
     def _evict(self, name):
@@ -178,13 +193,13 @@ class HlsBuffer:
                 if not media.cached and not media.readers:
                     self._media_bytes -= len(media.data)
 
-    def _retention_start(self):
-        return segment_number(self._window[0].name) - RETAINED_SEGMENTS
-
     @contextmanager
     def read(self, name):
         with self._lock:
             media = self._segments.get(name)
+            if media is not None and media.expires_at and media.expires_at <= time.monotonic():
+                self._evict(name)
+                raise FileNotFoundError(name)
             body = self._playlist if name == PLAYLIST_NAME else None
             if media is not None:
                 body = media.data
