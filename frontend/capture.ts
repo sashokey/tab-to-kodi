@@ -1,12 +1,17 @@
 namespace Capture {
-  let session: CaptureSession | undefined
+  type Starting = { phase: "starting"; cancel: AbortController; media?: MediaStream }
+  type State = { phase: "idle" } | Starting | { phase: "recording"; session: CaptureSession } | { phase: "stopping" }
+  let state: State = { phase: "idle" }
 
-  let changing = false
+  function current() { return state.phase === "recording" ? state.session : undefined }
+  export function busy() { return state.phase !== "idle" }
+  export function canStop() { return state.phase === "recording" }
+  export function canPlay() { return !!current()?.playback.canOpen }
+  export function play() { return current()?.playback.open() }
 
-  export function busy() { return changing || !!session }
-  export function canStop() { return !!session && !changing }
-  export function canPlay() { return canStop() && !!session?.playback.canOpen }
-  export function play() { return session?.playback.open() }
+  function release(media?: MediaStream) {
+    media?.getTracks().forEach(track => track.stop())
+  }
 
   export async function startCapture() {
     if (!settings || busy() || SourceWindow.isOpening()) return
@@ -21,31 +26,42 @@ namespace Capture {
       controls["kodi-host"].focus()
       return
     }
-    changing = true
+    const starting: Starting = { phase: "starting", cancel: new AbortController() }
+    state = starting
     enableControls()
-    let captured: MediaStream | undefined
     try {
       const mimeType = TabVideo.recorderFormat()
       const windowFrameSizes = captureWindow && TabVideo.allowedWindowFrameSizes(captureWindow.size, mimeType)
       const request = JSON.stringify(options.server)
       await Server.request("/api/session/check", "POST", request)
+      if (state !== starting) return
       if (navigator.userActivation?.isActive === false) {
         show("Settings checked. Click Start to choose a tab.")
         return
       }
       show("Choose a Chrome tab in the sharing dialog.")
-      captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
-      const videoTrack = await TabVideo.verify(captured, options, windowFrameSizes)
+      const captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
+      if (state !== starting) {
+        release(captured)
+        return
+      }
+      starting.media = captured
+      const videoTrack = await TabVideo.verify(captured, options, starting.cancel.signal, windowFrameSizes)
+      if (state !== starting) return
       const recorder = new MediaRecorder(captured, { mimeType, ...options.recorder })
       const { id } = await Server.readJson<{ id: string }>("/api/session", "POST", request)
       const path = "/api/session/" + id
+      if (state !== starting) {
+        await Server.request(path + "/stop", "POST", undefined, true)
+        return
+      }
       const active: CaptureSession = {
         path,
         playback: new KodiPlayback(path, enableControls),
         captured,
         recorder,
         uploads: new UploadQueue(path + "/data", settings, message => {
-          if (session !== active) return
+          if (current() !== active) return
           if (active.uploads.failures) showStat("upload-errors", active.uploads.failures + " in browser")
           void stopCapture(message, "error")
         }),
@@ -53,21 +69,24 @@ namespace Capture {
         mimeType,
         windowFrameSizes,
       }
-      session = active
-      beginRecording(active, videoTrack)
-    } catch (error) {
-      if (session) {
+      state = { phase: "recording", session: active }
+      try {
+        beginRecording(active, videoTrack)
+      } catch (error) {
         await stopCapture(errorMessage(error), "error")
-      } else {
-        captured?.getTracks().forEach(track => track.stop())
-        if (error instanceof Server.RequestError && error.status === 400) {
-          controls["playlist-size"].closest("details")?.setAttribute("open", "")
-        }
-        if (error instanceof Error && error.name === "NotAllowedError") show("Tab sharing was canceled.")
-        else show(errorMessage(error), "error")
       }
+    } catch (error) {
+      if (state !== starting) return
+      if (error instanceof Server.RequestError && error.status === 400) {
+        controls["playlist-size"].closest("details")?.setAttribute("open", "")
+      }
+      if (error instanceof Error && error.name === "NotAllowedError") show("Tab sharing was canceled.")
+      else show(errorMessage(error), "error")
     } finally {
-      changing = false
+      if (state === starting) {
+        release(starting.media)
+        state = { phase: "idle" }
+      }
       enableControls()
     }
   }
@@ -77,10 +96,10 @@ namespace Capture {
     for (const id of STAT_IDS) showStat(id)
     recorder.addEventListener("dataavailable", event => queueChunk(active, event.data))
     recorder.addEventListener("error", event => {
-      if (session === active) stopCapture("error" in event ? errorMessage(event.error) : "Chrome stopped recording.", "error")
+      if (current() === active) stopCapture("error" in event ? errorMessage(event.error) : "Chrome stopped recording.", "error")
     })
     videoTrack.addEventListener("ended", () => {
-      if (session === active) stopCapture(captureEndMessage(active, "Tab sharing ended."))
+      if (current() === active) stopCapture(captureEndMessage(active, "Tab sharing ended."))
     }, { once: true })
     if (videoTrack.readyState === "ended") throw new Error("Tab sharing ended.")
     watchWindowSize(active, videoTrack)
@@ -95,7 +114,7 @@ namespace Capture {
     const mismatch = activeWindowCaptureError(active)
     if (mismatch) throw new Error(mismatch)
     track.addEventListener("configurationchange", () => {
-      if (session !== active) return
+      if (current() !== active) return
       const changed = activeWindowCaptureError(active)
       if (changed) void stopCapture("Capture stopped. " + changed, "error")
     })
@@ -107,7 +126,7 @@ namespace Capture {
   }
 
   function queueChunk(active: CaptureSession, data: Blob) {
-    if (session !== active || !data.size) return
+    if (current() !== active || !data.size) return
     const mismatch = activeWindowCaptureError(active)
     if (mismatch) {
       stopCapture("Capture stopped. " + mismatch, "error")
@@ -117,11 +136,11 @@ namespace Capture {
   }
 
   async function refresh(active: CaptureSession) {
-    if (session !== active || active.polling) return
+    if (current() !== active || active.polling) return
     active.polling = true
     try {
       const state = await Server.readJson<StreamStatus>(active.path)
-      if (session !== active) return
+      if (current() !== active) return
       if (state.error) {
         await stopCapture(state.error, "error")
         return
@@ -131,7 +150,7 @@ namespace Capture {
       await active.playback.updateReady(state.ready)
       enableControls()
     } catch (error) {
-      if (session === active) await stopCapture(errorMessage(error), "error")
+      if (current() === active) await stopCapture(errorMessage(error), "error")
     } finally {
       active.polling = false
     }
@@ -143,16 +162,24 @@ namespace Capture {
   }
 
   export async function stopCapture(message?: string, tone = "normal", keepalive = false) {
-    const active = session
+    if (state.phase === "starting") {
+      const starting = state
+      state = { phase: "idle" }
+      starting.cancel.abort()
+      release(starting.media)
+      show(message ?? "Capture stopped.", tone)
+      enableControls()
+      return
+    }
+    const active = current()
     if (!active) return
     const feedback = message ?? captureEndMessage(active, "Capture stopped.")
-    session = undefined
-    changing = true
+    state = { phase: "stopping" }
     clearInterval(active.timer)
     active.uploads.close()
     active.playback.close()
     if (active.recorder.state !== "inactive") active.recorder.stop()
-    active.captured.getTracks().forEach(track => track.stop())
+    release(active.captured)
     Dashboard.release()
     show(feedback, tone)
     enableControls()
@@ -161,7 +188,7 @@ namespace Capture {
     } catch (error) {
       if (!keepalive) show(feedback + " " + errorMessage(error), "error")
     } finally {
-      changing = false
+      state = { phase: "idle" }
       enableControls()
     }
   }

@@ -84,7 +84,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
     ({ width: 1920, height: 1080, fps: 59.94006 }),
-  createSession = async () => {},
+  createSession = async () => {}, chooseTab = async () => {},
   preferences = {} as Record<string, unknown>,
   save = async (_changes: Record<string, unknown>) => true,
 } = {}) {
@@ -251,6 +251,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
     },
     navigator: { userAgent, userActivation: activation, mediaDevices: { getDisplayMedia: async (options: CaptureRequest) => {
       captureOptions.push(options)
+      await chooseTab()
       return stream
     } } },
     MediaRecorder: Recorder,
@@ -1267,6 +1268,57 @@ test("A Kodi acknowledgement alone does not confirm playback", async () => {
   playback = null
   await ui.tickKodi()
   assert.doesNotMatch(status(), /Playing|Paused/)
+})
+
+test("Page hide during session creation releases tracks and retires a late ID", async () => {
+  let finish!: () => void
+  const created = new Promise<void>(resolve => { finish = resolve })
+  const ui = page({ createSession: () => created })
+  await wait()
+  const starting = ui.controls("start").click()
+  await wait()
+  assert.equal(ui.requests.at(-1)?.url, "/api/session")
+  ui.hide()
+  assert.equal(ui.stoppedTracks, 2)
+  finish()
+  await starting
+  const stops = ui.requests.filter(req => req.url.endsWith("/stop"))
+  assert.equal(stops.length, 1)
+  assert.equal(stops[0].options.keepalive, true)
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.recorderStarts.length, 0)
+  assert.equal(ui.controls("start").disabled, false)
+})
+
+test("A late tab selection cannot start recording after page hide", async () => {
+  let finish!: () => void
+  const selecting = new Promise<void>(resolve => { finish = resolve })
+  const ui = page({ chooseTab: () => selecting })
+  await wait()
+  const starting = ui.controls("start").click()
+  await wait()
+  assert.equal(ui.captureOptions.length, 1)
+  ui.hide()
+  finish()
+  await starting
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.requests.some(req => req.url === "/api/session"), false)
+  assert.equal(ui.recorderStarts.length, 0)
+})
+
+test("Page hide detaches a stalled video preview without waiting for a frame", async () => {
+  const ui = page({ deliversVideo: false })
+  await wait()
+  await chooseWindow(ui)
+  const starting = ui.controls("start").click()
+  await wait()
+  assert.equal(ui.previewAttached(), true)
+  ui.hide()
+  await wait()
+  assert.equal(ui.previewAttached(), false)
+  await starting
+  assert.equal(ui.stoppedTracks, 2)
+  assert.equal(ui.requests.some(req => req.url === "/api/session"), false)
 })
 
 test("A detached player cannot update a later capture", async () => {

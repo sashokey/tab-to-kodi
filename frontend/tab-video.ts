@@ -48,7 +48,7 @@ namespace TabVideo {
     return frameSizeError(videoFrame ?? settings, sizes)
   }
 
-  async function waitForWindowFrame(track: MediaStreamTrack, sizes: WindowFrameSizes) {
+  async function waitForWindowFrame(track: MediaStreamTrack, sizes: WindowFrameSizes, signal: AbortSignal) {
     if (track.readyState === "ended") throw new Error("Tab sharing ended.")
 
     const preview = document.createElement("video")
@@ -65,6 +65,7 @@ namespace TabVideo {
         const onFrame = () => {
           if (frameReady() && !checkFrame()) resolve()
         }
+        signal.addEventListener("abort", () => reject(signal.reason), options)
         preview.addEventListener("loadeddata", onFrame, options)
         preview.addEventListener("resize", onFrame, options)
         track.addEventListener("configurationchange", onFrame, options)
@@ -93,7 +94,7 @@ namespace TabVideo {
     return mimeType
   }
 
-  export async function verify(captured: MediaStream, options: StreamOptions, sizes?: WindowFrameSizes) {
+  export async function verify(captured: MediaStream, options: StreamOptions, signal: AbortSignal, sizes?: WindowFrameSizes) {
     const videoTrack = captured.getVideoTracks()[0]
     if (!videoTrack) throw new Error("Chrome did not provide a video track.")
     if (videoTrack.getSettings().displaySurface !== "browser") {
@@ -101,7 +102,7 @@ namespace TabVideo {
     }
     if (sizes) {
       show("Waiting for the Chrome tab video…")
-      await waitForWindowFrame(videoTrack, sizes)
+      await waitForWindowFrame(videoTrack, sizes, signal)
     }
     if (options.capture.audio && !captured.getAudioTracks().length) {
       throw new Error("Start again and enable tab audio in the sharing dialog.")
