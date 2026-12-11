@@ -30,6 +30,7 @@ type CaptureRequest = {
 }
 
 class Element {
+  readonly dataset: Record<string, string> = {}
   disabled = false
   checked = false
   hidden = false
@@ -522,6 +523,7 @@ test("An older running server shows the restart action", async () => {
   const ui = page({ legacyServer: true })
   await wait()
   assert.match(ui.controls("status").textContent, /Restart the local server/)
+  assert.equal(ui.controls("status").dataset.tone, "error")
   assert.equal(ui.controls("start").disabled, true)
 })
 

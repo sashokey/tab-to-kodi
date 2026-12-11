@@ -36,7 +36,7 @@ class HttpHandler(BaseHTTPRequestHandler):
             if not isinstance(settings, dict):
                 raise ValueError("Invalid settings object.")
             return settings
-        except (ValueError, UnicodeError) as error:
+        except ValueError as error:
             message = "Invalid settings." if self.path == "/api/settings" else "Invalid stream settings."
             raise RequestError(400, message) from error
 

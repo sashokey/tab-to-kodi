@@ -34,7 +34,7 @@ let settings: ServerSettings | undefined
 
 function show(message: string, tone = "normal") {
   controls.status.textContent = message
-  if (controls.status.dataset) controls.status.dataset.tone = tone
+  controls.status.dataset.tone = tone
 }
 
 function captureSize(): FrameSize {

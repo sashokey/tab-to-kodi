@@ -473,6 +473,11 @@ def preflight(body):
 
 
 class WindowTimingTest(unittest.TestCase):
+    def test_invalid_utf8_is_a_client_error(self):
+        response = json.loads(preflight(b"\xff"))
+        self.assertEqual(response["status"], 400)
+        self.assertIn("Invalid stream settings", response["body"])
+
     def test_queue_budget_includes_audio_for_a_full_keyframe_interval(self):
         from pipeline import HlsSettings
         options = {"segmentSeconds": 3.5, "playlistSize": 4, "keyframeMs": 3000,
