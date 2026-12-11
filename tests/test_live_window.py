@@ -76,3 +76,8 @@ class LiveWindowTest(unittest.TestCase):
         with self.buffer.read(PLAYLIST_NAME) as data:
             self.assertEqual(data.decode(), before)
         self.assertIn("duration", self.buffer.error)
+        original_error = self.buffer.error
+        with self.assertRaisesRegex(ValueError, "duration") as later:
+            self.publish(2)
+        self.assertNotIsInstance(later.exception, HlsLimitExceeded)
+        self.assertEqual(self.buffer.error, original_error)

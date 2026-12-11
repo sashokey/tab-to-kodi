@@ -44,6 +44,11 @@ class HlsLimitExceeded(ValueError):
         super().__init__("The HLS buffer reached its memory limit.")
 
 
+class HlsDurationExceeded(ValueError):
+    def __init__(self):
+        super().__init__("A segment exceeded the fixed HLS target duration. Restart the capture.")
+
+
 def playlist_entries(body, playlist_size):
     lines = body.decode().splitlines()
     if not lines or lines[0] != "#EXTM3U":
@@ -118,16 +123,21 @@ class HlsBuffer:
         self._playlist = None
         self._pending = None
         self._window = ()
-        self._error = None
+        self._failure = None
         self._closed = False
 
     @property
     def error(self):
         with self._lock:
-            return self._error
+            return str(self._failure()) if self._failure else None
 
     def receive(self, name, read_body):
         with self._upload_lock:
+            with self._lock:
+                if self._closed:
+                    raise FileNotFoundError(name)
+                if self._failure:
+                    raise self._failure()
             try:
                 if name != PLAYLIST_NAME:
                     with self._lock:
@@ -139,18 +149,16 @@ class HlsBuffer:
                 if not body:
                     raise ValueError("Empty HLS upload.")
                 self._store(name, body)
-            except HlsLimitExceeded as error:
+            except (HlsDurationExceeded, HlsLimitExceeded) as error:
                 with self._lock:
-                    if name not in self._segments:
-                        self._error = str(error)
+                    if isinstance(error, HlsDurationExceeded) or name not in self._segments:
+                        self._failure = type(error)
                 raise
 
     def _reserve_upload(self, name, size):
         with self._lock:
             if self._closed:
                 raise FileNotFoundError(name)
-            if self._error:
-                raise HlsLimitExceeded()
             if name == PLAYLIST_NAME:
                 if size > MAX_PLAYLIST_BYTES:
                     raise HlsLimitExceeded()
@@ -210,8 +218,7 @@ class HlsBuffer:
                 self._target_seconds = max(1, self._target_seconds, int(declared[1]))
             if any(microseconds(item.seconds) >= (self._target_seconds + 0.5) * MICROSECONDS_PER_SECOND
                    for item in window):
-                self._error = "A segment exceeded the fixed HLS target duration. Restart the capture."
-                raise ValueError(self._error)
+                raise HlsDurationExceeded()
             window = live_window(self._window, window, self._target_seconds)
             playlist = render_playlist(playlist, self._target_seconds, window[:-len(entries)])
         duration = window_seconds(window)
