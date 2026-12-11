@@ -100,10 +100,7 @@ namespace TabVideo {
     if (videoTrack.getSettings().displaySurface !== "browser") {
       throw new Error(sizes ? CHOOSE_NEW_TAB : "Choose a tab under Chrome Tab.")
     }
-    if (sizes) {
-      show("Waiting for the Chrome tab video…")
-      await waitForWindowFrame(videoTrack, sizes, signal)
-    }
+    if (sizes) await waitForWindowFrame(videoTrack, sizes, signal)
     if (options.capture.audio && !captured.getAudioTracks().length) {
       throw new Error("Start again and enable tab audio in the sharing dialog.")
     }

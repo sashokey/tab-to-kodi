@@ -1,77 +1,109 @@
-function enableControls() {
-  const useNewWindow = controls["source-new"].checked
-  const busy = SourceWindow.isOpening() || Capture.busy()
-  controls.start.disabled = !settings || busy || (useNewWindow && !SourceWindow.matchingWindow())
-  controls.stop.disabled = !Capture.canStop()
-  controls.play.disabled = !Capture.canPlay()
-  controls["capture-settings"].disabled = !settings || busy
-  controls["advanced-settings"].disabled = !settings || busy
-  controls["source-settings"].disabled = !settings || busy
-  controls["window-fields"].hidden = !useNewWindow
-  controls["open-window"].disabled = !settings || busy || !SourceWindow.requestedWindow()
-  controls["mute-local"].disabled = !controls["send-audio"].checked
-  controls["audio-kbps"].disabled = !controls["send-audio"].checked
-  const segmentMicros = Math.round(number("segment-seconds") * 1_000_000)
-  controls["start-buffer"].max = String(number("playlist-size") * segmentMicros / 1_000_000)
-  SourceWindow.renderDisplayControls()
-}
+function connect(config: ServerSettings) {
+  const source = createSourceWindow({
+    changed: enableControls,
+    show,
+    selection: () => sourceSelection(config),
+    address: () => controls["window-url"].value.trim(),
+    validateSize: () => validateFields(CAPTURE_SIZE_FIELDS),
+  })
+  const capture = createCapture({
+    ...Dashboard,
+    changed: enableControls,
+    show,
+    openSettings: () => controls["playlist-size"].closest("details")?.setAttribute("open", ""),
+  }, config)
 
-function settingsChanged() {
-  const options = currentOptions()
-  showStat("destination", options.server.kodiHost + ":" + options.server.kodiPort)
-  showStat("target", unit(options.recorder.videoBitsPerSecond / 1_000_000, "Mbps"))
-  enableControls()
+  function enableControls() {
+    const useNewWindow = controls["source-new"].checked
+    const busy = source.isOpening() || capture.busy()
+    controls.start.disabled = busy || (useNewWindow && !source.matchingWindow())
+    controls.stop.disabled = !capture.canStop()
+    controls.play.disabled = !capture.canPlay()
+    controls["capture-settings"].disabled = busy
+    controls["advanced-settings"].disabled = busy
+    controls["source-settings"].disabled = busy
+    controls["window-fields"].hidden = !useNewWindow
+    controls["open-window"].disabled = busy || !source.requestedWindow()
+    controls["mute-local"].disabled = !controls["send-audio"].checked
+    controls["audio-kbps"].disabled = !controls["send-audio"].checked
+    const segmentMicros = Math.round(number("segment-seconds") * 1_000_000)
+    controls["start-buffer"].max = String(number("playlist-size") * segmentMicros / 1_000_000)
+    renderDisplayControls(sourceSelection(config), source.currentDisplay())
+  }
+
+  function settingsChanged() {
+    showStat("destination", destinationKey(kodiDestination()))
+    showStat("target", unit(number("video-mbps"), "Mbps"))
+    enableControls()
+  }
+
+  function start() {
+    if (capture.busy() || source.isOpening()) return
+    const useNewWindow = controls["source-new"].checked
+    const captureWindow = useNewWindow ? source.matchingWindow() : undefined
+    if (useNewWindow && !captureWindow) return
+    if (!validateFields(FIELD_IDS)) return
+    const options = currentOptions(captureWindow)
+    if (!validKodiHost(options.server.kodiHost, config)) {
+      show("Enter a local IPv4 address for Kodi.", "error")
+      controls["kodi-host"].closest("details")?.setAttribute("open", "")
+      controls["kodi-host"].focus()
+      return
+    }
+    return capture.startCapture(options, captureWindow)
+  }
+
+  for (const id of FIELD_IDS) {
+    controls[id].addEventListener("input", () => {
+      if (id === "match-kodi-display") {
+        source.sourceChanged()
+        void source.loadKodiDisplay()
+      }
+      settingsChanged()
+      Preferences.saveCapturePreference(id, config)
+    })
+  }
+  for (const id of ["source-existing", "source-new"] as const) {
+    controls[id].addEventListener("change", () => {
+      source.sourceChanged()
+      void source.loadKodiDisplay()
+      void Preferences.savePreferences({ source: controls["source-new"].checked ? "new" : "existing" })
+    })
+  }
+  for (const id of ["kodi-host", "kodi-port"] as const) {
+    controls[id].addEventListener("change", source.loadKodiDisplay)
+  }
+  controls["retry-kodi-display"].addEventListener("click", source.retryLookup)
+  controls["window-url"].addEventListener("input", () => {
+    source.sourceChanged()
+    Preferences.scheduleSourceAddress()
+  })
+  controls["window-url"].addEventListener("change", Preferences.flushSourceAddress)
+  controls["open-window"].addEventListener("click", () => {
+    if (!capture.busy()) return source.openSourceWindow()
+  })
+  controls.start.addEventListener("click", start)
+  controls.stop.addEventListener("click", () => capture.stopCapture())
+  controls.play.addEventListener("click", capture.play)
+  addEventListener("pagehide", () => {
+    Preferences.flushSourceAddress()
+    void capture.stopCapture("Capture ended.", "normal", true)
+  })
+
+  settingsChanged()
+  show("Ready to share.")
+  void source.loadKodiDisplay()
 }
 
 async function initialize() {
+  controls.start.disabled = true
   try {
     const config = await Server.readJson("/api/settings", Responses.settings)
-    settings = config
     Preferences.restoreSettings(config)
-    settingsChanged()
-    show("Ready to share.")
-    void SourceWindow.loadKodiDisplay()
+    connect(config)
   } catch (error) {
     show(errorMessage(error), "error")
-  } finally {
-    enableControls()
   }
 }
 
-for (const id of FIELD_IDS) {
-  controls[id].addEventListener("input", () => {
-    if (id === "match-kodi-display") {
-      SourceWindow.sourceChanged()
-      void SourceWindow.loadKodiDisplay()
-    }
-    settingsChanged()
-    Preferences.saveCapturePreference(id)
-  })
-}
-for (const id of ["source-existing", "source-new"] as const) {
-  controls[id].addEventListener("change", () => {
-    SourceWindow.sourceChanged()
-    void SourceWindow.loadKodiDisplay()
-    void Preferences.savePreferences({ source: controls["source-new"].checked ? "new" : "existing" })
-  })
-}
-for (const id of ["kodi-host", "kodi-port"] as const) {
-  controls[id].addEventListener("change", SourceWindow.loadKodiDisplay)
-}
-controls["retry-kodi-display"].addEventListener("click", SourceWindow.retryLookup)
-controls["window-url"].addEventListener("input", () => {
-  SourceWindow.sourceChanged()
-  Preferences.scheduleSourceAddress()
-})
-controls["window-url"].addEventListener("change", Preferences.flushSourceAddress)
-controls["open-window"].addEventListener("click", () => {
-  if (!Capture.busy()) return SourceWindow.openSourceWindow()
-})
-controls.start.addEventListener("click", Capture.startCapture)
-controls.stop.addEventListener("click", () => Capture.stopCapture())
-controls.play.addEventListener("click", Capture.play)
-addEventListener("pagehide", () => {
-  Preferences.flushSourceAddress()
-  void Capture.stopCapture("Capture ended.", "normal", true)
-})
 initialize()

@@ -1,34 +1,32 @@
-namespace Capture {
+type CaptureView = PlaybackView & {
+  openSettings(): void
+  reset(): void
+  uploadFailure(count: number): void
+  updateCaptureStats(session: CaptureSession): void
+  updateStreamStats(status: StreamStatus, session: CaptureSession): void
+  release(): void
+}
+
+function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunkBytes" | "maxQueueBytes">) {
   type Starting = { phase: "starting"; cancel: AbortController; media?: MediaStream }
   type State = { phase: "idle" } | Starting | { phase: "recording"; session: CaptureSession } | { phase: "stopping" }
   let state: State = { phase: "idle" }
 
   function current() { return state.phase === "recording" ? state.session : undefined }
-  export function busy() { return state.phase !== "idle" }
-  export function canStop() { return state.phase === "recording" }
-  export function canPlay() { return !!current()?.playback.canOpen }
-  export function play() { return current()?.playback.open() }
+  function busy() { return state.phase !== "idle" }
+  function canStop() { return state.phase === "recording" }
+  function canPlay() { return !!current()?.playback.canOpen }
+  function play() { return current()?.playback.open() }
 
   function release(media?: MediaStream) {
     media?.getTracks().forEach(track => track.stop())
   }
 
-  export async function startCapture() {
-    if (!settings || busy() || SourceWindow.isOpening()) return
-    const useNewWindow = controls["source-new"].checked
-    const captureWindow = useNewWindow ? SourceWindow.matchingWindow() : undefined
-    if (useNewWindow && !captureWindow) return
-    if (!validateFields(FIELD_IDS)) return
-    const options = currentOptions(captureWindow)
-    if (!validKodiHost(options.server.kodiHost)) {
-      show("Enter a local IPv4 address for Kodi.", "error")
-      controls["kodi-host"].closest("details")?.setAttribute("open", "")
-      controls["kodi-host"].focus()
-      return
-    }
+  async function startCapture(options: StreamOptions, captureWindow?: WindowCapture) {
+    if (busy()) return
     const starting: Starting = { phase: "starting", cancel: new AbortController() }
     state = starting
-    enableControls()
+    view.changed()
     try {
       const mimeType = TabVideo.recorderFormat()
       const windowFrameSizes = captureWindow && TabVideo.allowedWindowFrameSizes(captureWindow.size, mimeType)
@@ -36,16 +34,17 @@ namespace Capture {
       await Server.request("/api/session/check", "POST", request)
       if (state !== starting) return
       if (navigator.userActivation?.isActive === false) {
-        show("Settings checked. Click Start to choose a tab.")
+        view.show("Settings checked. Click Start to choose a tab.")
         return
       }
-      show("Choose a Chrome tab in the sharing dialog.")
+      view.show("Choose a Chrome tab in the sharing dialog.")
       const captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
       if (state !== starting) {
         release(captured)
         return
       }
       starting.media = captured
+      if (windowFrameSizes) view.show("Waiting for the Chrome tab video…")
       const videoTrack = await TabVideo.verify(captured, options, starting.cancel.signal, windowFrameSizes)
       if (state !== starting) return
       const recorder = new MediaRecorder(captured, { mimeType, ...options.recorder })
@@ -57,12 +56,12 @@ namespace Capture {
       }
       const active: CaptureSession = {
         path,
-        playback: new KodiPlayback(path, enableControls),
+        playback: new KodiPlayback(path, view),
         captured,
         recorder,
-        uploads: new UploadQueue(path + "/data", settings, message => {
+        uploads: new UploadQueue(path + "/data", limits, message => {
           if (current() !== active) return
-          if (active.uploads.failures) showStat("upload-errors", active.uploads.failures + " in browser")
+          if (active.uploads.failures) view.uploadFailure(active.uploads.failures)
           void stopCapture(message, "error")
         }),
         options,
@@ -78,22 +77,22 @@ namespace Capture {
     } catch (error) {
       if (state !== starting) return
       if (error instanceof Server.RequestError && error.status === 400) {
-        controls["playlist-size"].closest("details")?.setAttribute("open", "")
+        view.openSettings()
       }
-      if (error instanceof Error && error.name === "NotAllowedError") show("Tab sharing was canceled.")
-      else show(errorMessage(error), "error")
+      if (error instanceof Error && error.name === "NotAllowedError") view.show("Tab sharing was canceled.")
+      else view.show(errorMessage(error), "error")
     } finally {
       if (state === starting) {
         release(starting.media)
         state = { phase: "idle" }
       }
-      enableControls()
+      view.changed()
     }
   }
 
   function beginRecording(active: CaptureSession, videoTrack: MediaStreamTrack) {
     const { recorder, options } = active
-    for (const id of STAT_IDS) showStat(id)
+    view.reset()
     recorder.addEventListener("dataavailable", event => queueChunk(active, event.data))
     recorder.addEventListener("error", event => {
       if (current() === active) stopCapture("error" in event ? errorMessage(event.error) : "Chrome stopped recording.", "error")
@@ -104,9 +103,9 @@ namespace Capture {
     if (videoTrack.readyState === "ended") throw new Error("Tab sharing ended.")
     watchWindowSize(active, videoTrack)
     recorder.start(options.chunkMs)
-    Dashboard.updateCaptureStats(active)
+    view.updateCaptureStats(active)
     active.timer = setInterval(() => refresh(active), 1000)
-    show("Building the HLS buffer…")
+    view.show("Building the HLS buffer…")
   }
 
   function watchWindowSize(active: CaptureSession, track: MediaStreamTrack) {
@@ -145,10 +144,10 @@ namespace Capture {
         await stopCapture(state.error, "error")
         return
       }
-      Dashboard.updateCaptureStats(active)
-      Dashboard.updateStreamStats(state, active)
+      view.updateCaptureStats(active)
+      view.updateStreamStats(state, active)
       await active.playback.updateReady(state.ready)
-      enableControls()
+      view.changed()
     } catch (error) {
       if (current() === active) await stopCapture(errorMessage(error), "error")
     } finally {
@@ -161,14 +160,14 @@ namespace Capture {
     return size ? reason + " Last measured: " + size + "." : reason
   }
 
-  export async function stopCapture(message?: string, tone = "normal", keepalive = false) {
+  async function stopCapture(message?: string, tone = "normal", keepalive = false) {
     if (state.phase === "starting") {
       const starting = state
       state = { phase: "idle" }
       starting.cancel.abort()
       release(starting.media)
-      show(message ?? "Capture stopped.", tone)
-      enableControls()
+      view.show(message ?? "Capture stopped.", tone)
+      view.changed()
       return
     }
     const active = current()
@@ -180,16 +179,18 @@ namespace Capture {
     active.playback.close()
     if (active.recorder.state !== "inactive") active.recorder.stop()
     release(active.captured)
-    Dashboard.release()
-    show(feedback, tone)
-    enableControls()
+    view.release()
+    view.show(feedback, tone)
+    view.changed()
     try {
       await Server.request(active.path + "/stop", "POST", undefined, { keepalive })
     } catch (error) {
-      if (!keepalive) show(feedback + " " + errorMessage(error), "error")
+      if (!keepalive) view.show(feedback + " " + errorMessage(error), "error")
     } finally {
       state = { phase: "idle" }
-      enableControls()
+      view.changed()
     }
   }
+
+  return { busy, canStop, canPlay, play, startCapture, stopCapture }
 }

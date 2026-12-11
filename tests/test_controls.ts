@@ -1385,6 +1385,25 @@ test("Page hide detaches a stalled video preview without waiting for a frame", a
   assert.equal(ui.requests.some(req => req.url === "/api/session"), false)
 })
 
+test("Stopping and restarting capture leaves the source controls independent", async () => {
+  const ui = page()
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.controls("source-settings").disabled, true)
+  assert.equal(ui.controls("stop").disabled, false)
+  await ui.controls("stop").click()
+  assert.equal(ui.controls("source-settings").disabled, false)
+  assert.equal(ui.controls("start").disabled, false)
+  assert.equal(ui.controls("stop").disabled, true)
+  await chooseWindow(ui)
+  ui.setFrameSize(1920, 1080)
+  await ui.controls("start").click()
+  assert.equal(ui.recorderStarts.length, 2)
+  await ui.controls("stop").click()
+  assert.equal(ui.controls("start").disabled, false)
+  assert.equal(ui.stoppedTracks, 4)
+})
+
 test("A detached player cannot update a later capture", async () => {
   let finish!: (value: { speed: number }) => void
   const pending = new Promise<{ speed: number }>(resolve => { finish = resolve })

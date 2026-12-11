@@ -4,6 +4,14 @@ namespace Dashboard {
   const join = (...values: (Stat | false)[]) => values.filter(value => value != null && value !== "" && value !== false && value !== "—").join(" · ") || undefined
   const mb = (bytes?: number | null) => bytes == null ? undefined : (bytes / 1_000_000).toFixed(2) + " MB"
 
+  export function reset() {
+    for (const id of STAT_IDS) showStat(id)
+  }
+
+  export function uploadFailure(count: number) {
+    showStat("upload-errors", count + " in browser")
+  }
+
   export function updateCaptureStats(active: CaptureSession) {
     const video = active.captured.getVideoTracks()[0]?.getSettings?.()
     const audio = active.captured.getAudioTracks()[0]?.getSettings?.()

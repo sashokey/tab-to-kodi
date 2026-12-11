@@ -31,8 +31,6 @@ const controls = Object.fromEntries(controlIds.map(id => {
   return [id, element]
 })) as Controls
 
-let settings: ServerSettings | undefined
-
 function show(message: string, tone = "normal") {
   controls.status.textContent = message
   controls.status.dataset.tone = tone
@@ -46,16 +44,16 @@ function kodiDestination(): KodiDestination {
   return { kodiHost: controls["kodi-host"].value.trim(), kodiPort: number("kodi-port") }
 }
 
-function validKodiHost(host: string): boolean {
+function validKodiHost(host: string, config: ServerSettings): boolean {
   const octets = host.split(".")
   if (octets.length !== 4 || octets.some(octet => !/^(0|[1-9]\d{0,2})$/.test(octet) || Number(octet) > 255)) return false
   const address = octets.reduce((value, octet) => value * 256 + Number(octet), 0)
-  return settings?.kodiRanges.some(([low, high]) => address >= low && address <= high) ?? false
+  return config.kodiRanges.some(([low, high]) => address >= low && address <= high)
 }
 
-function validDestination({ kodiHost, kodiPort }: KodiDestination): boolean {
-  const rule = settings?.numberRules["kodi-port"]
-  return !!rule && validKodiHost(kodiHost) && Number.isInteger(kodiPort) && kodiPort >= rule.min && kodiPort <= rule.max
+function validDestination({ kodiHost, kodiPort }: KodiDestination, config: ServerSettings): boolean {
+  const rule = config.numberRules["kodi-port"]
+  return validKodiHost(kodiHost, config) && Number.isInteger(kodiPort) && kodiPort >= rule.min && kodiPort <= rule.max
 }
 
 function validateFields(ids: readonly FieldId[]): boolean {
@@ -64,6 +62,32 @@ function validateFields(ids: readonly FieldId[]): boolean {
   show("Check the value for " + invalid.replaceAll("-", " ") + ".", "error")
   controls[invalid].closest("details")?.setAttribute("open", "")
   return false
+}
+
+function sourceSelection(config: ServerSettings): SourceSelection {
+  if (!controls["source-new"].checked) return { source: "existing" }
+  if (!controls["match-kodi-display"].checked) return { source: "manual", size: captureSize() }
+  const destination = kodiDestination()
+  return { source: "kodi", destination, valid: validDestination(destination, config) }
+}
+
+function displayStatus(lookup: DisplayLookup | undefined, valid: boolean): string {
+  if (lookup?.state === "ready") {
+    const rate = Number(lookup.size.fps.toFixed(2))
+    return "Kodi display: " + resolution(lookup.size) + " at " + rate + " Hz"
+  }
+  if (lookup?.state === "error") return lookup.message
+  if (!valid) return "Enter a local Kodi IPv4 address and TCP port."
+  return lookup?.state === "loading" ? "Reading Kodi display mode…" : "Waiting for Kodi display mode…"
+}
+
+function renderDisplayControls(selection: SourceSelection, lookup?: DisplayLookup) {
+  const automatic = selection.source === "kodi"
+  controls["kodi-display-fields"].hidden = !controls["source-new"].checked
+  controls["kodi-display-mode"].hidden = !automatic
+  controls["kodi-display-mode"].textContent = automatic ? displayStatus(lookup, selection.valid) : ""
+  controls["retry-kodi-display"].hidden = !automatic || lookup?.state !== "error"
+  for (const id of [...CAPTURE_SIZE_FIELDS, "fps"] as const) controls[id].disabled = automatic
 }
 
 function errorMessage(error: unknown): string {

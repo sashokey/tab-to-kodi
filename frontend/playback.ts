@@ -1,5 +1,12 @@
 type PlaybackMonitor = { polling: boolean; timer?: number }
 
+type PlaybackView = {
+  changed(): void
+  show(message: string, tone?: string): void
+  clearPlayback(): void
+  updatePlayback(playback: Playback | null): void
+}
+
 class KodiPlayback {
   private monitor?: PlaybackMonitor
   private ready = false
@@ -7,7 +14,7 @@ class KodiPlayback {
   private connecting = false
   private closed = false
 
-  constructor(private readonly path: string, private readonly changed: () => void) {}
+  constructor(private readonly path: string, private readonly view: PlaybackView) {}
 
   get canOpen() { return this.ready && !this.connecting && !this.closed }
 
@@ -37,21 +44,21 @@ class KodiPlayback {
     } finally {
       monitor.polling = false
     }
-    if (this.monitor === monitor) Dashboard.updatePlayback(playback)
+    if (this.monitor === monitor) this.view.updatePlayback(playback)
   }
 
   async open() {
     if (!this.canOpen) return
     this.stopMonitoring()
-    Dashboard.clearPlayback()
+    this.view.clearPlayback()
     this.attempted = true
     this.connecting = true
-    this.changed()
-    show("Opening the stream in Kodi…")
+    this.view.changed()
+    this.view.show("Opening the stream in Kodi…")
     try {
       await Server.request(this.path + "/play", "POST")
       if (this.closed) return
-      show("Waiting for Kodi to confirm playback…")
+      this.view.show("Waiting for Kodi to confirm playback…")
       const monitor: PlaybackMonitor = { polling: false }
       this.monitor = monitor
       monitor.timer = setInterval(() => this.refresh(monitor), 5000)
@@ -61,13 +68,13 @@ class KodiPlayback {
       if (error instanceof Server.RequestError && error.status === 409) {
         this.ready = false
         this.attempted = false
-        show("Building the HLS buffer…")
+        this.view.show("Building the HLS buffer…")
       } else {
-        show(errorMessage(error), "error")
+        this.view.show(errorMessage(error), "error")
       }
     } finally {
       this.connecting = false
-      if (!this.closed) this.changed()
+      if (!this.closed) this.view.changed()
     }
   }
 }

@@ -11,7 +11,6 @@ namespace Preferences {
   const ADDRESS_SAVE_DELAY_MS = 300
 
   export async function savePreferences(preferences: PreferenceEdits) {
-    if (!settings) return
     const revision = ++preferenceRevision
     const ids = Object.keys(preferences)
     for (const id of ids) latestPreferenceEdit.set(id, revision)
@@ -27,14 +26,14 @@ namespace Preferences {
     feedback.hidden = failedPreferenceEdits.size === 0
   }
 
-  export function saveCapturePreference(id: FieldId) {
+  export function saveCapturePreference(id: FieldId, config: ServerSettings) {
     const field = controls[id]
     const valid = field.checkValidity()
     if (id === "start-buffer") unsavedStartBuffer = !valid
     if (!valid) return
     if (id === "kodi-host") {
       const host = field.value.trim()
-      if (validKodiHost(host)) void savePreferences({ [id]: host })
+      if (validKodiHost(host, config)) void savePreferences({ [id]: host })
       return
     }
     const preferences: PreferenceEdits = { [id]: field.type === "checkbox" ? field.checked : Number(field.value) }

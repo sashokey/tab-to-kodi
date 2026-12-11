@@ -1,57 +1,53 @@
-namespace SourceWindow {
+type SourceSelection =
+  | { source: "existing" }
+  | { source: "manual"; size: FrameSize }
+  | { source: "kodi"; destination: KodiDestination; valid: boolean }
+
+type SourceView = {
+  selection(): SourceSelection
+  address(): string
+  validateSize(): boolean
+  changed(): void
+  show(message: string, tone?: string): void
+}
+
+function createSourceWindow(view: SourceView) {
   const CHROME_SHARING_BAR_DIP = 57
-  const display = new KodiDisplay(enableControls)
+  const display = new KodiDisplay(view.changed)
 
   let opening = false
   let openedWindow: WindowCapture | undefined
   let lastOpenedKodiMode: KodiDisplayMode | undefined
 
-  export function sourceChanged() {
+  function sourceChanged() {
     openedWindow = undefined
-    enableControls()
+    view.changed()
   }
 
-  function usesKodiDisplay(): boolean {
-    return controls["source-new"].checked && controls["match-kodi-display"].checked
+  function currentDisplay() {
+    const selection = view.selection()
+    if (selection.source === "kodi") return display.current(selection.destination)
   }
 
-  export async function loadKodiDisplay() {
-    const address = kodiDestination()
-    if (!settings || !usesKodiDisplay() || !validDestination(address)) {
+  async function loadKodiDisplay() {
+    const selection = view.selection()
+    if (selection.source !== "kodi" || !selection.valid) {
       display.reset()
-      enableControls()
+      view.changed()
       return
     }
-    await display.load(address)
+    await display.load(selection.destination)
   }
 
-  function displayStatus(lookup: DisplayLookup | undefined): string {
-    if (lookup?.state === "ready") {
-      const rate = Number(lookup.size.fps.toFixed(2))
-      return "Kodi display: " + resolution(lookup.size) + " at " + rate + " Hz"
-    }
-    if (lookup?.state === "error") return lookup.message
-    if (!validDestination(kodiDestination())) return "Enter a local Kodi IPv4 address and TCP port."
-    return lookup?.state === "loading" ? "Reading Kodi display mode…" : "Waiting for Kodi display mode…"
-  }
-
-  export function renderDisplayControls() {
-    const automatic = usesKodiDisplay()
-    const lookup = display.current(kodiDestination())
-    controls["kodi-display-fields"].hidden = !controls["source-new"].checked
-    controls["kodi-display-mode"].hidden = !automatic
-    controls["kodi-display-mode"].textContent = automatic ? displayStatus(lookup) : ""
-    controls["retry-kodi-display"].hidden = !automatic || lookup?.state !== "error"
-    for (const id of [...CAPTURE_SIZE_FIELDS, "fps"] as const) controls[id].disabled = automatic
-  }
-
-  export function requestedWindow(): WindowCapture | undefined {
-    if (!usesKodiDisplay()) return { source: "manual", size: captureSize() }
-    const lookup = display.current(kodiDestination())
+  function requestedWindow(): WindowCapture | undefined {
+    const selection = view.selection()
+    if (selection.source === "manual") return selection
+    if (selection.source !== "kodi") return
+    const lookup = display.current(selection.destination)
     if (lookup?.state === "ready") return { source: "kodi", size: lookup.size, checkedAt: lookup.checkedAt }
   }
 
-  export function matchingWindow(): WindowCapture | undefined {
+  function matchingWindow(): WindowCapture | undefined {
     const requested = requestedWindow()
     if (!openedWindow || !requested || openedWindow.source !== requested.source) return
     if (requested.source === "kodi") {
@@ -59,25 +55,25 @@ namespace SourceWindow {
     } else if (TabVideo.sameFrameSize(openedWindow.size, requested.size)) return openedWindow
   }
 
-  export async function openSourceWindow() {
-    if (!settings || opening || !controls["source-new"].checked) return
+  async function openSourceWindow() {
+    if (opening) return
     let requested = requestedWindow()
     if (!requested) return
     const refresh = requested.source === "kodi" && display.needsRefresh(requested, lastOpenedKodiMode)
     if (refresh) {
-      const destination = destinationKey(kodiDestination())
+      const destination = currentDisplay()?.destination
       display.reset()
       await loadKodiDisplay()
-      if (!usesKodiDisplay() || destinationKey(kodiDestination()) !== destination) return
+      if (currentDisplay()?.destination !== destination) return
       requested = requestedWindow()
       if (!requested) return
     }
     sourceChanged()
-    if (requested.source === "manual" && !validateFields(CAPTURE_SIZE_FIELDS)) return
+    if (requested.source === "manual" && !view.validateSize()) return
     opening = true
-    enableControls()
+    view.changed()
     try {
-      const address = controls["window-url"].value.trim()
+      const address = view.address()
       const url = address ? SourceAddress.parse(address) : undefined
       const { size } = requested
       const { availLeft, availTop } = window.screen as Screen & { availLeft: number; availTop: number }
@@ -85,7 +81,7 @@ namespace SourceWindow {
       const { scale } = await Server.readJson("/api/display-scale", Responses.scale, "POST", point)
       const { width, height } = popupSize(size, scale)
       if (refresh && navigator.userActivation?.isActive === false) {
-        show("Kodi display mode is ready. Click Open Window.")
+        view.show("Kodi display mode is ready. Click Open Window.")
         return
       }
       const popup = window.open("about:blank", "_blank", `popup,width=${width},height=${height}`)
@@ -95,13 +91,13 @@ namespace SourceWindow {
       else SourceAddress.showField(popup)
       openedWindow = requested
       if (requested.source === "kodi") lastOpenedKodiMode = requested.size
-      show(url ? "Window opened. Click Start and choose its tab under Chrome Tab." :
+      view.show(url ? "Window opened. Click Start and choose its tab under Chrome Tab." :
         "Window opened. Enter an address there, then click Start and choose its tab under Chrome Tab.")
     } catch (error) {
-      show(errorMessage(error), "error")
+      view.show(errorMessage(error), "error")
     } finally {
       opening = false
-      enableControls()
+      view.changed()
     }
   }
 
@@ -116,13 +112,15 @@ namespace SourceWindow {
     return { width, height: height + CHROME_SHARING_BAR_DIP }
   }
 
-  export function isOpening() {
+  function isOpening() {
     return opening
   }
 
-  export function retryLookup() {
-    if (display.current(kodiDestination())?.state !== "error") return
+  function retryLookup() {
+    if (currentDisplay()?.state !== "error") return
     display.reset()
     void loadKodiDisplay()
   }
+
+  return { sourceChanged, currentDisplay, loadKodiDisplay, requestedWindow, matchingWindow, openSourceWindow, isOpening, retryLookup }
 }
