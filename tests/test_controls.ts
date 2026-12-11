@@ -1223,3 +1223,29 @@ test("The memory check covers HLS cuts on the next keyframe", async () => {
   await ui.controls("start").click()
   assert.equal(ui.recorderStarts.length, 1)
 })
+
+test("Replay failure clears speed, position and decoders from the prior playback", async () => {
+  const ui = page({ firstPlayStatus: 200, retryFailure: true, readPlayback: async () => ({
+    speed: 1, time: { seconds: 17 }, videoDecoder: "h264", audioDecoder: "aac",
+  }) })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await wait()
+  assert.match(ui.controls("kodi-position").textContent, /00:00:17/)
+  await ui.controls("play").click()
+  assert.match(ui.controls("status").textContent, /offline/)
+  for (const id of ["kodi-state", "kodi-position", "kodi-video", "kodi-audio"]) {
+    assert.equal(ui.controls(id).textContent, "—")
+  }
+})
+
+test("Missing playback speed never renders a speed multiplier", async () => {
+  const ui = page({ firstPlayStatus: 200, readPlayback: async () => ({ speed: null }) })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await wait()
+  assert.match(ui.controls("status").textContent, /unconfirmed/)
+  assert.doesNotMatch(ui.controls("kodi-state").textContent, /Speed|×/)
+})

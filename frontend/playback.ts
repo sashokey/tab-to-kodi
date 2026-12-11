@@ -22,6 +22,7 @@ namespace KodiPlayback {
   export async function open(active: CaptureSession) {
     if (!active.ready || active.connecting) return
     stopMonitoring(active)
+    Dashboard.clearPlayback()
     active.playAttempted = true
     active.connecting = true
     enableControls()

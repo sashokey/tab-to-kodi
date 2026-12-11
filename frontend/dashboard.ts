@@ -55,15 +55,19 @@ namespace Dashboard {
     else show(playback.speed === 0 ? "Paused on Kodi." : "Playing on Kodi.")
     const time = playback?.time
     const position = time && [time.hours, time.minutes, time.seconds].map(value => String(value || 0).padStart(2, "0")).join(":")
-    showStat("kodi-state", playback ? "Speed " + playback.speed + "×" : "No data for this stream")
+    showStat("kodi-state", playback?.speed != null ? "Speed " + playback.speed + "×" : "No data for this stream")
     showStat("kodi-position", join(position, playback?.cachePercent != null && playback.cachePercent + "% cache" || undefined))
     showStat("kodi-video", join(resolution(playback?.video), playback?.fps && unit(playback.fps, "FPS"), playback?.videoDecoder || playback?.video?.codec))
     showStat("kodi-audio", join(playback?.audioDecoder || playback?.audio?.codec, playback?.audioSampleRate && unit(playback.audioSampleRate, "Hz"), playback?.audioLayout || unit(playback?.audio?.channels, "ch")))
   }
 
+  export function clearPlayback() {
+    for (const id of ["kodi-state", "kodi-position", "kodi-video", "kodi-audio"] as const) showStat(id)
+  }
+
   export function release() {
+    clearPlayback()
     showStat("kodi-state", "Capture stopped")
-    for (const id of ["kodi-position", "kodi-video", "kodi-audio"] as const) showStat(id)
     showStat("captured-video")
     showStat("captured-audio")
     showStat("local-audio", "Capture released")
