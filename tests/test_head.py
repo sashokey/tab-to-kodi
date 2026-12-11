@@ -1,6 +1,7 @@
 from contextlib import redirect_stderr
 import io
 import json
+import socket
 import sys
 import tempfile
 import unittest
@@ -222,6 +223,18 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(f"Content-Length: {len(playlist)}".encode(), head)
         self.assertEqual(body, b"")
+
+    def test_segment_write_timeout_is_counted_once_and_head_is_excluded(self):
+        def timeout():
+            raise socket.timeout("timed out")
+
+        self.put("segment-000001.ts", b"media")
+        self.request("HEAD", "segment-000001.ts", on_body=timeout)
+        self.request("GET", "segment-000001.ts", on_body=timeout)
+        transfer = self.stream.telemetry.transfer()
+        self.assertEqual(transfer["interruptedSegments"], 1)
+        self.assertEqual(transfer["segmentsServed"], 0)
+        self.assertEqual(transfer["bytesServed"], 0)
 
     def test_kodi_can_read_multiple_hls_objects_on_one_connection(self):
         playlist = self.playlist(1, 1)

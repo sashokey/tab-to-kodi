@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import signal
+import socket
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -16,6 +17,7 @@ from preferences import DEFAULT_PATH, NUMBER_RANGES, Preferences, valid_preferen
 from sessions import Busy, Ended, Sessions
 
 ROOT = Path(__file__).resolve().parent
+CONNECTION_ERRORS = (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout)
 MAX_CHUNK_BYTES = 24 * 1024 * 1024
 IDLE_TIMEOUT_SECONDS = 30
 FPS_ROUNDING_TOLERANCE = 0.0001
@@ -98,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(409, {"error": "A capture is already running. Stop it in its original tab."})
         except Ended:
             self.json_reply(404, {"error": "This capture has ended."})
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except CONNECTION_ERRORS:
             self.close_connection = True
 
     def read_route(self):
@@ -314,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             if count_segment:
                 stream.telemetry.record(missingSegments=1)
             raise RequestError(404, "This segment is not available.") from error
-        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+        except CONNECTION_ERRORS:
             if count_segment:
                 stream.telemetry.record(interruptedSegments=1)
             raise
