@@ -3,7 +3,7 @@ import shutil
 import subprocess
 import threading
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,6 +14,55 @@ from tab_to_kodi import AppServer
 
 
 class ShutdownTest(unittest.TestCase):
+    def test_application_shutdown_accepts_the_last_large_segment(self):
+        class LoopbackServer(AppServer):
+            def server_bind(self):
+                self.server_address = ("127.0.0.1", 0)
+                super().server_bind()
+
+        ffmpeg = shutil.which("ffmpeg")
+        clip = subprocess.check_output([
+            ffmpeg, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=10",
+            "-t", "2.8", "-c:v", "libx264", "-threads:v", "1", "-preset", "ultrafast",
+            "-crf", "15", "-g", "10", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-f", "mp4", "pipe:1",
+        ], timeout=10)
+        self.assertGreater(len(clip), 512 * 1024)
+        with LoopbackServer(0, ffmpeg, Kodi("127.0.0.1", 9090), 20_000_000) as app:
+            worker = threading.Thread(target=app.serve_forever, args=(0.05,))
+            worker.start()
+            try:
+                stream = app.sessions.start({"segmentSeconds": 4, "playlistSize": 3})
+                stream.upload(clip)
+            finally:
+                app.shutdown()
+                worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+        self.assertEqual(stream._process.returncode, 0)
+
+    def test_shutdown_waits_for_an_in_progress_stop_and_rejects_new_sessions(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def finish():
+            entered.set()
+            release.wait(3)
+
+        sessions = Sessions(lambda _: SimpleNamespace(id="old", close=finish), 30)
+        sessions.start({})
+        with ThreadPoolExecutor(2) as pool:
+            stopping = pool.submit(sessions.stop, "old")
+            try:
+                self.assertTrue(entered.wait(1))
+                shutdown = pool.submit(sessions.close)
+                with self.assertRaises(TimeoutError):
+                    shutdown.result(timeout=0.05)
+            finally:
+                release.set()
+            stopping.result(timeout=1)
+            shutdown.result(timeout=1)
+        with self.assertRaises(Ended):
+            sessions.start({})
+
     def test_idle_expiry_leaves_the_server_free_to_receive_final_writes(self):
         closing, release, done = threading.Event(), threading.Event(), threading.Event()
 

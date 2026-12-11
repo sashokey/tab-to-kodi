@@ -6,7 +6,7 @@ import signal
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 
 from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
@@ -60,6 +60,30 @@ class AppServer(ThreadingHTTPServer):
 
     def service_actions(self):
         self.sessions.expire(lambda finish: Thread(target=finish).start())
+
+    def run(self):
+        stopped = Event()
+
+        def listen():
+            try:
+                self.serve_forever(poll_interval=0.1)
+            finally:
+                stopped.set()
+
+        listener = Thread(target=listen)
+        listener.start()
+        try:
+            startup_reply(url=f"http://127.0.0.1:{self.server_port}/")
+            stopped.wait()
+        finally:
+            self.shutdown()
+            listener.join()
+
+    def shutdown(self):
+        try:
+            self.sessions.close()
+        finally:
+            super().shutdown()
 
     def server_close(self):
         try:
@@ -277,8 +301,7 @@ def main():
     signal.signal(signal.SIGTERM, interrupt)
     try:
         with AppServer(args.port, ffmpeg, kodi, args.video_mbps * 1_000_000, args.settings_file) as app:
-            startup_reply(url=f"http://127.0.0.1:{app.server_port}/")
-            app.serve_forever()
+            app.run()
     except KeyboardInterrupt:
         return 0
     except OSError as error:

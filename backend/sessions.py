@@ -1,5 +1,5 @@
 import time
-from threading import Lock
+from threading import Condition
 
 
 class Busy(Exception):
@@ -17,10 +17,13 @@ class Sessions:
         self._clock = clock
         self._active = None
         self._draining = None
-        self._lock = Lock()
+        self._closed = False
+        self._lock = Condition()
 
     def start(self, options):
         with self._lock:
+            if self._closed:
+                raise Ended
             if self._active is not None or self._draining is not None:
                 raise Busy
             self._active = self._start_stream(options)
@@ -46,7 +49,11 @@ class Sessions:
         self._release(lambda stream: self._clock() - stream.last_upload > self._idle_seconds, schedule)
 
     def close(self):
+        with self._lock:
+            self._closed = True
         self._release(lambda _: True)
+        with self._lock:
+            self._lock.wait_for(lambda: self._draining is None)
 
     def _release(self, matches, schedule=None):
         with self._lock:
@@ -62,6 +69,7 @@ class Sessions:
             finally:
                 with self._lock:
                     self._draining = None
+                    self._lock.notify_all()
 
         if schedule is None:
             finish()
