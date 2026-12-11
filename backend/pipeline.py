@@ -6,7 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from hls import HlsBuffer, PLAYLIST_NAME
+from hls import HlsBuffer, PLAYLIST_NAME, MICROSECONDS_PER_SECOND, microseconds, window_seconds
 from telemetry import Telemetry, bitrate
 
 
@@ -21,7 +21,8 @@ class HlsSettings:
         defaults = cls()
         segment = numeric_setting(settings, "segmentSeconds", defaults.segment_seconds, 1, 10)
         window = numeric_setting(settings, "playlistSize", defaults.playlist_size, 3, 20, int)
-        startup = numeric_setting(settings, "startBufferSeconds", defaults.start_buffer_seconds, 1, segment * window)
+        limit = microseconds(segment) * window / MICROSECONDS_PER_SECOND
+        startup = numeric_setting(settings, "startBufferSeconds", defaults.start_buffer_seconds, 1, limit)
         return cls(segment, window, startup)
 
     def to_dict(self):
@@ -102,12 +103,12 @@ class Stream:
     def has_start_buffer(self, duration=None):
         if duration is None:
             with self.hls.window() as (segments, _):
-                duration = sum(segment.seconds for segment in segments)
-        return duration >= self.settings.start_buffer_seconds
+                duration = window_seconds(segments)
+        return microseconds(duration) >= microseconds(self.settings.start_buffer_seconds)
 
     def status(self):
         with self.hls.window() as (segments, latest_data):
-            duration = sum(segment.seconds for segment in segments)
+            duration = window_seconds(segments)
             byte_count = sum(segment.size for segment in segments)
             error = self.process_error()
             latest = segments[-1] if segments else None

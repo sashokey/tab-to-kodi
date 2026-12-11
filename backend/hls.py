@@ -4,11 +4,20 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from math import isfinite
 
+MICROSECONDS_PER_SECOND = 1_000_000
 PLAYLIST_NAME = "tab.m3u8"
 SEGMENT_NAME = re.compile(r"segment-([0-9]{6,19})\.ts")
 RETAINED_SEGMENTS = 4
 MAX_MEDIA_BYTES = 640 * 1024 * 1024
 MAX_PLAYLIST_BYTES = 64 * 1024
+
+
+def microseconds(seconds):
+    return round(seconds * MICROSECONDS_PER_SECOND)
+
+
+def window_seconds(segments):
+    return sum(microseconds(segment.seconds) for segment in segments) / MICROSECONDS_PER_SECOND
 
 
 @dataclass(frozen=True)

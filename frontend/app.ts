@@ -180,7 +180,8 @@ function enableControls() {
   controls["open-window"].disabled = !settings || busy || !requestedWindow()
   controls["mute-local"].disabled = !controls["send-audio"].checked
   controls["audio-kbps"].disabled = !controls["send-audio"].checked
-  controls["start-buffer"].max = String(Number(controls["playlist-size"].value) * Number(controls["segment-seconds"].value))
+  const segmentMicros = Math.round(number("segment-seconds") * 1_000_000)
+  controls["start-buffer"].max = String(number("playlist-size") * segmentMicros / 1_000_000)
   renderDisplayControls()
 }
 

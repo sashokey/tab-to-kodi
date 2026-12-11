@@ -314,5 +314,31 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(self.request("GET", "segment-000001.ts", on_body=while_sending)[2], b"media")
 
 
+class WindowTimingTest(unittest.TestCase):
+    def test_exact_decimal_limit_is_accepted(self):
+        from pipeline import HlsSettings
+        settings = HlsSettings.from_request({"segmentSeconds": 1.4, "playlistSize": 3, "startBufferSeconds": 4.2})
+        self.assertEqual(settings.start_buffer_seconds, 4.2)
+        with self.assertRaises(ValueError):
+            HlsSettings.from_request({"segmentSeconds": 1.4, "playlistSize": 3, "startBufferSeconds": 4.200001})
+
+    def test_ready_and_play_use_the_same_unrounded_window(self):
+        from pipeline import Stream, HlsSettings
+        for last, expected in (("1.199999", False), ("1.200000", True)):
+            with self.subTest(last=last), patch("pipeline.subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
+                popen.return_value.poll.return_value = None
+                stream = Stream("ffmpeg", HlsSettings(1.2, 10, 12), Kodi("127.0.0.1", 9090), 8090)
+                self.addCleanup(stream.close)
+                lines = ["#EXTM3U"]
+                for index in range(10):
+                    name = f"segment-{index:06d}.ts"
+                    stream.hls.receive(name, lambda reserve: b"media")
+                    duration = last if index == 9 else "1.200000"
+                    lines.extend((f"#EXTINF:{duration},", name))
+                stream.hls.receive("tab.m3u8", lambda reserve: "\n".join(lines).encode())
+                self.assertEqual(stream.status()["ready"], expected)
+                self.assertEqual(stream.has_start_buffer(), expected)
+
+
 if __name__ == "__main__":
     unittest.main()

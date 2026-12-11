@@ -1039,3 +1039,10 @@ test("A blocked New Window cannot start a capture", async () => {
   assert.equal(ui.controls("start").disabled, true)
   assert.equal(ui.captureOptions.length, 0)
 })
+
+test("The full decimal HLS window can be entered as the start buffer", async () => {
+  const ui = page({ preferences: { "segment-seconds": 1.4, "playlist-size": 3, "start-buffer": 4.2 } })
+  await wait()
+  assert.equal(ui.controls("start-buffer").max, "4.2")
+  assert.equal(ui.controls("start-buffer").checkValidity(), true)
+})
