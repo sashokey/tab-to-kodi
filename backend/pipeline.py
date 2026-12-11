@@ -5,54 +5,11 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
-from math import ceil
 
-from capture_limits import MAX_QUEUE_BYTES, bit_rate, capture_number
-from hls import MAX_MEDIA_BYTES, MIN_LIVE_TARGETS, HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
+from hls import HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
 from sessions import Ended
+from stream_settings import HlsSettings
 from telemetry import Telemetry, bitrate
-
-
-@dataclass(frozen=True)
-class HlsSettings:
-    segment_seconds: float = 1.8
-    playlist_size: int = 8
-    start_buffer_seconds: float = 5.5
-    target_seconds: int = 0
-
-    @classmethod
-    def from_request(cls, settings, default_bitrate=20_000_000):
-        defaults = cls()
-        segment = capture_number(settings, "segmentSeconds", defaults.segment_seconds, "segment-seconds")
-        window = capture_number(settings, "playlistSize", defaults.playlist_size, "playlist-size")
-        startup = capture_number(settings, "startBufferSeconds", defaults.start_buffer_seconds, "start-buffer")
-        if microseconds(startup) > microseconds(segment) * window:
-            raise ValueError("The start buffer exceeds the HLS window.")
-        video = bit_rate(settings, "videoBitsPerSecond", default_bitrate, "video-mbps", 1_000_000)
-        audio = bit_rate(settings, "audioBitsPerSecond", 0, "audio-kbps", 1000)
-        keyframe = capture_number(settings, "keyframeMs", 2000, "keyframe-ms")
-        target_ms = max(round(segment * 1000), keyframe)
-        window_ms = ceil(target_ms * window / keyframe) * keyframe
-        segment_ms = ceil(target_ms / keyframe) * keyframe
-        target_seconds = max(1, (segment_ms + 500) // 1000)
-        minimum_ms = MIN_LIVE_TARGETS * target_seconds * 1000
-        extended_ms = ceil(minimum_ms / keyframe) * keyframe + segment_ms - keyframe
-        window_ms = max(window_ms, extended_ms)
-        retained_ms = window_ms + segment_ms
-        total_ms = window_ms + retained_ms + segment_ms
-        if total_ms * (video + audio) > MAX_MEDIA_BYTES * 8 * 1000:
-            raise ValueError("The estimated HLS memory use is too high. Reduce the bitrate or window size.")
-        if keyframe * (video + audio) > MAX_QUEUE_BYTES * 8 * 1000:
-            raise ValueError("The estimated MP4 fragment exceeds the upload queue. Reduce the bitrate or keyframe interval.")
-        return cls(segment, window, startup, target_seconds)
-
-    def to_dict(self):
-        return {
-            "segmentSeconds": self.segment_seconds,
-            "playlistSize": self.playlist_size,
-            "startBufferSeconds": self.start_buffer_seconds,
-        }
 
 
 class Buffering(RuntimeError):

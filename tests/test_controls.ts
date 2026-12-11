@@ -485,6 +485,8 @@ test("Start captures tab audio, sends ordered MP4, and allows Kodi to retry", as
   assert.ok(configured && typeof configured === "object" && "kodiPort" in configured && "segmentSeconds" in configured)
   assert.equal(configured.kodiPort, 9090)
   assert.equal(configured.segmentSeconds, 1.8)
+  assert.ok("fps" in configured)
+  assert.equal(configured.fps, 60)
   assert.equal(ui.controls("play").disabled, false)
   await ui.controls("play").click()
   await wait()
@@ -1333,6 +1335,16 @@ test("Closing an upload queue discards remaining slices and later blobs", async 
   await wait()
   assert.equal(ui.requests.filter(r => r.url.endsWith("/data")).length, 1)
   assert.equal(ui.stoppedTracks, 2)
+})
+
+test("The preflight accounts for capture FPS before choosing a tab", async () => {
+  const ui = page({ preferences: {
+    "fps": 24, "video-mbps": 95, "send-audio": false, "segment-seconds": 1.3, "keyframe-ms": 1300, "playlist-size": 20,
+  } })
+  await wait()
+  await ui.controls("start").click()
+  assert.match(ui.controls("status").textContent, /memory/)
+  assert.equal(ui.captureOptions.length, 0)
 })
 
 test("The memory check covers HLS cuts on the next keyframe", async () => {

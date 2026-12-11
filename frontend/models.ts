@@ -28,7 +28,7 @@ type StreamOptions = {
   capture: { video: MediaTrackConstraints; audio: CaptureAudio | false; selfBrowserSurface: "exclude"; monitorTypeSurfaces: "exclude" }
   recorder: RecorderOptions
   chunkMs: number
-  server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number }
+  server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number; fps: number }
 }
 type CaptureSession = {
   path: string

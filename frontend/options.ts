@@ -29,7 +29,7 @@ function currentOptions(captureWindow?: WindowCapture): StreamOptions {
     },
     chunkMs: number("chunk-ms"),
     server: {
-      ...kodiDestination(), videoBitsPerSecond, audioBitsPerSecond, keyframeMs,
+      ...kodiDestination(), videoBitsPerSecond, audioBitsPerSecond, keyframeMs, fps,
       segmentSeconds: number("segment-seconds"),
       playlistSize: number("playlist-size"),
       startBufferSeconds: number("start-buffer"),

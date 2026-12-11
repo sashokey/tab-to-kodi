@@ -20,7 +20,7 @@ class LiveWindowTest(unittest.TestCase):
         index = len(self.durations)
         self.durations.append(seconds)
         first = max(0, index - 2)
-        target = max(self.durations[first:])
+        target = int(max(self.durations[first:]) + 0.5)
         self.upload(f"segment-{index:06d}.ts", b"video")
         lines = ["#EXTM3U", "#EXT-X-VERSION:6", f"#EXT-X-TARGETDURATION:{target}",
                  f"#EXT-X-MEDIA-SEQUENCE:{first}", "#EXT-X-INDEPENDENT-SEGMENTS"]
@@ -41,6 +41,38 @@ class LiveWindowTest(unittest.TestCase):
         for name in names:
             with self.buffer.read(name) as media:
                 self.assertEqual(media, b"video")
+
+    def test_one_late_frame_keeps_the_first_hls_target(self):
+        settings = HlsSettings.from_request({"segmentSeconds": 1.4, "keyframeMs": 1400,
+                                             "fps": 10, "playlistSize": 3, "startBufferSeconds": 4.2})
+        self.buffer = HlsBuffer(3, target_seconds=settings.target_seconds)
+        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.4))
+        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.5))
+        self.assertIsNone(self.buffer.error)
+
+    def test_slower_capture_than_requested_can_still_publish_a_late_frame(self):
+        settings = HlsSettings.from_request({"segmentSeconds": 1.4, "keyframeMs": 1400})
+        self.buffer = HlsBuffer(3, target_seconds=settings.target_seconds)
+        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.4))
+        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.5))
+
+    def test_window_budget_covers_frame_alignment_and_transport(self):
+        options = {"segmentSeconds": 1.3, "keyframeMs": 1300, "playlistSize": 20}
+        for fps, bitrate in ((24, 98_300_000), (24, 95_000_000), (60, 98_000_000)):
+            with self.subTest(fps=fps, bitrate=bitrate), self.assertRaisesRegex(ValueError, "memory"):
+                HlsSettings.from_request({**options, "fps": fps, "videoBitsPerSecond": bitrate})
+        self.assertEqual(HlsSettings.from_request({**options, "fps": 60, "videoBitsPerSecond": 95_000_000}).playlist_size, 20)
+
+    def test_fractional_frame_rate_can_push_a_fragment_over_the_queue_limit(self):
+        options = {"segmentSeconds": 3, "keyframeMs": 3000, "playlistSize": 4, "videoBitsPerSecond": 89_400_000}
+        with self.assertRaisesRegex(ValueError, "queue"):
+            HlsSettings.from_request({**options, "fps": 59.94})
+        self.assertEqual(HlsSettings.from_request({**options, "fps": 60}).target_seconds, 3)
+
+    def test_invalid_fps_is_rejected_before_timing_calculation(self):
+        for fps in (0, True, 61, "24"):
+            with self.subTest(fps=fps), self.assertRaisesRegex(ValueError, "fps"):
+                HlsSettings.from_request({"fps": fps})
 
     def test_target_stays_fixed_after_long_segment_leaves(self):
         for seconds in (4, 2, 2, 2, 2, 2, 2):
