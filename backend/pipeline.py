@@ -73,7 +73,8 @@ class Stream:
         self._closed = False
         self.telemetry = Telemetry()
         self.last_upload = time.monotonic()
-        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds)
+        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds,
+                             on_publish=self.telemetry.schedule)
         self._errors = tempfile.TemporaryFile()
         self._source_lock = threading.Lock()
         try:
@@ -166,7 +167,7 @@ class Stream:
             "averageMbps": bitrate(byte_count, duration),
             "peakSegmentMbps": max((bitrate(segment.size, segment.seconds) for segment in segments), default=None),
             "segmentCount": len(segments),
-            "latest": self.telemetry.sample(segments, self.hls),
+            "latest": self.telemetry.latest(segments),
             "transfer": self.telemetry.transfer(),
         }
 

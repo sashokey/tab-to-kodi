@@ -70,19 +70,19 @@ class Telemetry:
         with self._counts_lock:
             return dict(self._counts)
 
-    def sample(self, segments, hls):
-        if not segments or self._ffprobe is None:
-            return None
+    def schedule(self, segment, hls):
         with self._work:
-            if self._closed:
-                return None
-            if self._requested != segments[-1]:
-                self._requested = segments[-1]
-                self._pending = (segments[-1], hls)
-                if self._worker is None:
-                    self._worker = threading.Thread(target=self._measure, daemon=True)
-                    self._worker.start()
-                self._work.notify()
+            if self._closed or self._ffprobe is None or self._requested == segment:
+                return
+            self._requested = segment
+            self._pending = (segment, hls)
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._measure, daemon=True)
+                self._worker.start()
+            self._work.notify()
+
+    def latest(self, segments):
+        with self._work:
             return self._last_sample if self._last_segment in segments else None
 
     def _measure(self):

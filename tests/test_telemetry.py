@@ -39,7 +39,7 @@ class ProbeTest(unittest.TestCase):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 packet_stats(report, 1, 188, 0)
 
-    def test_slow_inspection_never_blocks_status_and_skips_superseded_work(self):
+    def test_publication_starts_inspection_before_status_and_skips_superseded_work(self):
         from kodi import Kodi
         from pipeline import HlsSettings, Stream
 
@@ -68,18 +68,36 @@ class ProbeTest(unittest.TestCase):
 
             try:
                 publish(1)
-                result = pool.submit(stream.status)
                 self.assertTrue(entered.wait(1))
+                result = pool.submit(stream.status)
                 self.assertTrue(result.result(timeout=0.5)["ready"])
                 for index in (2, 3):
                     publish(index)
-                    self.assertIsNone(stream.status()["latest"])
+                self.assertIsNone(stream.status()["latest"])
                 release.set()
                 self.assertTrue(completed.wait(1))
             finally:
                 release.set()
                 stream.close()
             self.assertEqual(inspected, [b"\x01", b"\x03"])
+
+    def test_status_only_reads_the_last_result_if_the_buffer_has_no_publisher(self):
+        from hls import HlsBuffer
+        from kodi import Kodi
+        from pipeline import HlsSettings, Stream
+
+        with patch("pipeline.subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
+                patch("telemetry.threading.Thread") as worker:
+            process.return_value.poll.return_value = None
+            stream = Stream("ffmpeg", HlsSettings(1, 3, 1), Kodi("127.0.0.1", 9090), 8090)
+            stream.hls = HlsBuffer(3)
+            try:
+                stream.hls.receive("segment-000001.ts", lambda reserve: b"media")
+                stream.hls.receive("tab.m3u8", lambda reserve: b"#EXTM3U\n#EXTINF:1,\nsegment-000001.ts\n")
+                self.assertIsNone(stream.status()["latest"])
+                worker.assert_not_called()
+            finally:
+                stream.close()
 
 
 if __name__ == "__main__":

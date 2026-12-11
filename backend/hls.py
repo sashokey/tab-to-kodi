@@ -106,9 +106,10 @@ def render_playlist(body, target, prefix):
 
 
 class HlsBuffer:
-    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0):
+    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0, on_publish=None):
         self._playlist_size = playlist_size
         self._target_seconds = target_seconds
+        self._on_publish = on_publish
         self._max_media_bytes = max_media_bytes
         self._lock = threading.Lock()
         self._upload_lock = threading.Lock()
@@ -174,7 +175,9 @@ class HlsBuffer:
                 self._stage_playlist(body, entries)
             else:
                 self._store_segment(name, body)
-            self._publish_if_ready()
+            published = self._publish_if_ready()
+        if published is not None and self._on_publish is not None:
+            self._on_publish(published, self)
 
     def _stage_playlist(self, body, entries):
         last_number = segment_number(entries[-1][0])
@@ -229,6 +232,7 @@ class HlsBuffer:
         for name, media in tuple(self._segments.items()):
             if not media.retain_seconds and segment_number(name) < first:
                 self._evict(name)
+        return window[-1]
 
     def _evict(self, name):
         media = self._segments.pop(name)

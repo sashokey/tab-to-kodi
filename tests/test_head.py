@@ -212,7 +212,7 @@ class HlsUploadTest(unittest.TestCase):
     def setUp(self):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
         self.addCleanup(self.server.server_close)
-        with patch("pipeline.subprocess.Popen") as popen:
+        with patch("pipeline.subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
             self.process = popen.return_value
             self.process.poll.return_value = 0
             self.stream = self.server.sessions.start({"playlistSize": 3, "startBufferSeconds": 3})
