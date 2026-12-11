@@ -16,6 +16,8 @@
     "frontend/models.ts",
     "frontend/server.ts",
     "frontend/controls.ts",
+    "frontend/kodi-display.ts",
+    "frontend/source-address.ts",
     "frontend/preferences.ts",
     "frontend/source-window.ts",
     "frontend/tab-video.ts",

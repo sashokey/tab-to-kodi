@@ -65,7 +65,9 @@ controls["window-url"].addEventListener("input", () => {
   Preferences.scheduleSourceAddress()
 })
 controls["window-url"].addEventListener("change", Preferences.flushSourceAddress)
-controls["open-window"].addEventListener("click", SourceWindow.openSourceWindow)
+controls["open-window"].addEventListener("click", () => {
+  if (!Capture.busy()) return SourceWindow.openSourceWindow()
+})
 controls.start.addEventListener("click", Capture.startCapture)
 controls.stop.addEventListener("click", () => Capture.stopCapture())
 controls.play.addEventListener("click", Capture.play)

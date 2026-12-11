@@ -1,17 +1,9 @@
 namespace SourceWindow {
-  type DisplayLookup = { destination: string } & (
-    { state: "loading" } | { state: "ready"; mode: KodiDisplayMode; checkedAt: number } | { state: "error"; message: string }
-  )
-
   const CHROME_SHARING_BAR_DIP = 57
-
-  const KODI_DISPLAY_MAX_AGE_MS = 10_000
-
-  const INVALID_SOURCE_URL = "Enter an HTTP or HTTPS URL."
+  const display = new KodiDisplay(enableControls)
 
   let opening = false
   let openedWindow: WindowCapture | undefined
-  let displayLookup: DisplayLookup | undefined
   let lastOpenedKodiMode: KodiDisplayMode | undefined
 
   export function sourceChanged() {
@@ -23,32 +15,14 @@ namespace SourceWindow {
     return controls["source-new"].checked && controls["match-kodi-display"].checked
   }
 
-  function currentDisplayLookup(): DisplayLookup | undefined {
-    if (displayLookup?.destination === destinationKey(kodiDestination())) return displayLookup
-  }
-
   export async function loadKodiDisplay() {
     const address = kodiDestination()
     if (!settings || !usesKodiDisplay() || !validDestination(address)) {
-      displayLookup = undefined
+      display.reset()
       enableControls()
       return
     }
-    if (currentDisplayLookup()) return
-
-    const pending: DisplayLookup = { destination: destinationKey(address), state: "loading" }
-    displayLookup = pending
-    enableControls()
-    let result: DisplayLookup
-    try {
-      const mode = await Server.readJson<KodiDisplayMode>("/api/kodi-display", "POST", JSON.stringify(address))
-      result = { destination: pending.destination, state: "ready", mode, checkedAt: performance.now() }
-    } catch (error) {
-      result = { destination: pending.destination, state: "error", message: errorMessage(error) }
-    }
-    if (displayLookup !== pending) return
-    displayLookup = result
-    enableControls()
+    await display.load(address)
   }
 
   function displayStatus(lookup: DisplayLookup | undefined): string {
@@ -63,7 +37,7 @@ namespace SourceWindow {
 
   export function renderDisplayControls() {
     const automatic = usesKodiDisplay()
-    const lookup = currentDisplayLookup()
+    const lookup = display.current(kodiDestination())
     controls["kodi-display-fields"].hidden = !controls["source-new"].checked
     controls["kodi-display-mode"].hidden = !automatic
     controls["kodi-display-mode"].textContent = automatic ? displayStatus(lookup) : ""
@@ -73,7 +47,7 @@ namespace SourceWindow {
 
   export function requestedWindow(): WindowCapture | undefined {
     if (!usesKodiDisplay()) return { source: "manual", size: captureSize() }
-    const lookup = currentDisplayLookup()
+    const lookup = display.current(kodiDestination())
     if (lookup?.state === "ready") return { source: "kodi", size: lookup.mode }
   }
 
@@ -86,15 +60,13 @@ namespace SourceWindow {
   }
 
   export async function openSourceWindow() {
-    if (!settings || opening || Capture.busy() || !controls["source-new"].checked) return
+    if (!settings || opening || !controls["source-new"].checked) return
     let requested = requestedWindow()
     if (!requested) return
-    const lookup = currentDisplayLookup()
-    const refresh = requested.source === "kodi" && lookup?.state === "ready" &&
-      (lastOpenedKodiMode === requested.size || performance.now() - lookup.checkedAt >= KODI_DISPLAY_MAX_AGE_MS)
+    const refresh = requested.source === "kodi" && display.needsRefresh(requested.size, lastOpenedKodiMode)
     if (refresh) {
       const destination = destinationKey(kodiDestination())
-      displayLookup = undefined
+      display.reset()
       await loadKodiDisplay()
       if (!usesKodiDisplay() || destinationKey(kodiDestination()) !== destination) return
       requested = requestedWindow()
@@ -106,7 +78,7 @@ namespace SourceWindow {
     enableControls()
     try {
       const address = controls["window-url"].value.trim()
-      const url = address ? sourceUrl(address) : undefined
+      const url = address ? SourceAddress.parse(address) : undefined
       const { size } = requested
       const { availLeft, availTop } = window.screen as Screen & { availLeft: number; availTop: number }
       const point = JSON.stringify({ x: availLeft + 1, y: availTop + 1 })
@@ -120,7 +92,7 @@ namespace SourceWindow {
       if (!popup) throw new Error("Chrome blocked the pop-up. Allow pop-ups for Tab to Kodi and try again.")
       popup.opener = null
       if (url) popup.location.replace(url.href)
-      else showPopupAddressField(popup)
+      else SourceAddress.showField(popup)
       openedWindow = requested
       if (requested.source === "kodi") lastOpenedKodiMode = requested.size
       show(url ? "Window opened. Click Start and choose its tab under Chrome Tab." :
@@ -144,46 +116,13 @@ namespace SourceWindow {
     return { width, height: height + CHROME_SHARING_BAR_DIP }
   }
 
-  function showPopupAddressField(popup: Window) {
-    const page = popup.document
-    page.title = "Tab to Kodi"
-    page.documentElement.style.colorScheme = "light dark"
-    const form = page.createElement("form")
-    form.innerHTML = '<label>URL <input name="url" type="text" inputmode="url" required></label> <button>Open</button>'
-    const input = form.elements.namedItem("url") as HTMLInputElement
-    input.addEventListener("input", () => input.setCustomValidity(""))
-    form.addEventListener("submit", event => {
-      event.preventDefault()
-      try {
-        popup.location.replace(sourceUrl(input.value.trim()).href)
-      } catch {
-        input.setCustomValidity(INVALID_SOURCE_URL)
-        input.reportValidity()
-      }
-    })
-    page.body.append(form)
-    input.focus()
-  }
-
-  export function sourceUrl(value: string): URL {
-    const scheme = value.match(/^[a-z][a-z\d+.-]*:/i)?.[0].toLowerCase()
-    const hasPort = /^[^:/?#]+:\d+(?:[/?#]|$)/.test(value)
-    const hasScheme = scheme === "http:" || scheme === "https:" || (scheme !== undefined && !hasPort)
-    try {
-      const url = new URL(hasScheme ? value : "https://" + value.replace(/^\/\//, ""))
-      if (url.protocol === "https:" || url.protocol === "http:") return url
-    } catch {
-      throw new Error(INVALID_SOURCE_URL)
-    }
-    throw new Error(INVALID_SOURCE_URL)
-  }
   export function isOpening() {
     return opening
   }
 
   export function retryLookup() {
-    if (currentDisplayLookup()?.state !== "error") return
-    displayLookup = undefined
+    if (display.current(kodiDestination())?.state !== "error") return
+    display.reset()
     void loadKodiDisplay()
   }
 }

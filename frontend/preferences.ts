@@ -56,7 +56,7 @@ namespace Preferences {
     addressTimer = undefined
     const input = controls["window-url"].value.trim()
     try {
-      void savePreferences({ "window-url": input ? SourceWindow.sourceUrl(input).href : "" })
+      void savePreferences({ "window-url": input ? SourceAddress.parse(input).href : "" })
     } catch {
       return
     }

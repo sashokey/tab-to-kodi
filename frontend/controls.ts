@@ -45,10 +45,6 @@ function kodiDestination(): KodiDestination {
   return { kodiHost: controls["kodi-host"].value.trim(), kodiPort: number("kodi-port") }
 }
 
-function destinationKey({ kodiHost, kodiPort }: KodiDestination): string {
-  return kodiHost + ":" + kodiPort
-}
-
 function validKodiHost(host: string): boolean {
   const octets = host.split(".")
   if (octets.length !== 4 || octets.some(octet => !/^(0|[1-9]\d{0,2})$/.test(octet) || Number(octet) > 255)) return false
