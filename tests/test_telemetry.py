@@ -1,3 +1,5 @@
+import json
+import subprocess
 import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +35,39 @@ class TelemetryTest(unittest.TestCase):
 
 
 class ProbeTest(unittest.TestCase):
+    def test_probe_selects_only_required_fields(self):
+        from hls import Segment
+        from telemetry import Telemetry, packet_stats
+
+        data = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=320x180:rate=10",
+            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
+            "-t", "1", "-c:v", "libx264", "-threads:v", "1", "-c:a", "aac", "-f", "mpegts", "-",
+        ], timeout=5)
+        segment = Segment("segment-000000.ts", 1, len(data))
+        reports = []
+        run = subprocess.run
+
+        def inspect(command, **options):
+            result = run(command, **options)
+            reports.append(result.stdout)
+            return result
+
+        with patch("telemetry.subprocess.run", side_effect=inspect):
+            sample = Telemetry()._inspect(segment, data)
+        verbose = [
+            "ffprobe", "-v", "warning", "-f", "mpegts", "-show_packets", "-show_streams", "-show_entries",
+            "stream=codec_name,codec_type,width,height,profile,pix_fmt,channels,channel_layout,sample_rate"
+            ":stream_tags=:stream_disposition=:packet=codec_type,size,pts_time,flags",
+            "-of", "json", "pipe:0",
+        ]
+        reference = run(verbose, input=data, capture_output=True, check=True, timeout=5)
+        expected = packet_stats(json.loads(reference.stdout), 1, len(data), len(reference.stderr.splitlines()))
+        self.assertEqual(sample, {"segment": segment.name, **expected})
+        self.assertEqual(sample["videoFrames"], 10)
+        self.assertGreater(sample["audioPackets"], 0)
+        self.assertLess(len(reports[0]), len(reference.stdout))
+
     def test_malformed_stream_records_are_rejected_before_sampling(self):
         from telemetry import packet_stats
         for report in (None, [], {"streams": [None]}, {"packets": 3}):
