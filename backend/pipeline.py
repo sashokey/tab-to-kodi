@@ -7,7 +7,8 @@ import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from hls import MAX_MEDIA_BYTES, HlsBuffer, PLAYLIST_NAME, MICROSECONDS_PER_SECOND, microseconds, window_seconds
+from capture_limits import bit_rate, capture_number
+from hls import MAX_MEDIA_BYTES, HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
 from sessions import Ended
 from telemetry import Telemetry, bitrate
 
@@ -21,13 +22,14 @@ class HlsSettings:
     @classmethod
     def from_request(cls, settings, default_bitrate=20_000_000):
         defaults = cls()
-        segment = numeric_setting(settings, "segmentSeconds", defaults.segment_seconds, 1, 10)
-        window = numeric_setting(settings, "playlistSize", defaults.playlist_size, 3, 20, int)
-        limit = microseconds(segment) * window / MICROSECONDS_PER_SECOND
-        startup = numeric_setting(settings, "startBufferSeconds", defaults.start_buffer_seconds, 1, limit)
-        video = numeric_setting(settings, "videoBitsPerSecond", default_bitrate, 1_000_000, 100_000_000, int)
-        audio = numeric_setting(settings, "audioBitsPerSecond", 0, 0, 320_000, int)
-        keyframe = numeric_setting(settings, "keyframeMs", 2000, 500, 6000, int)
+        segment = capture_number(settings, "segmentSeconds", defaults.segment_seconds, "segment-seconds")
+        window = capture_number(settings, "playlistSize", defaults.playlist_size, "playlist-size")
+        startup = capture_number(settings, "startBufferSeconds", defaults.start_buffer_seconds, "start-buffer")
+        if microseconds(startup) > microseconds(segment) * window:
+            raise ValueError("The start buffer exceeds the HLS window.")
+        video = bit_rate(settings, "videoBitsPerSecond", default_bitrate, "video-mbps", 1_000_000)
+        audio = bit_rate(settings, "audioBitsPerSecond", 0, "audio-kbps", 1000)
+        keyframe = capture_number(settings, "keyframeMs", 2000, "keyframe-ms")
         seconds = max(segment, keyframe / 1000)
         live_and_retained = window + (window + 1)
         if (live_and_retained + 1) * seconds * (video + audio) > MAX_MEDIA_BYTES * 8:
@@ -40,14 +42,6 @@ class HlsSettings:
             "playlistSize": self.playlist_size,
             "startBufferSeconds": self.start_buffer_seconds,
         }
-
-
-def numeric_setting(settings, name, default, low, high, value_type=float):
-    value = settings.get(name, default)
-    types = (int, float) if value_type == float else (value_type,)
-    if type(value) not in types or not low <= value <= high:
-        raise ValueError(f"{name} must be between {low} and {high}.")
-    return value
 
 
 class Stream:

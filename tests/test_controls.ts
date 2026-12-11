@@ -1,8 +1,11 @@
 import * as assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import * as fs from "node:fs"
 import { test } from "node:test"
 import * as vm from "node:vm"
 
+const defaults = JSON.parse(execFileSync("python3", ["-B", "tests/controls_config.py"], { encoding: "utf8" })) as Record<string, unknown>
+const pageMarkup = fs.readFileSync("backend/index.html", "utf8")
 const sourceFile = process.env.TAB_TO_KODI_WEB_JS
 const wait = () => new Promise<void>(resolve => setImmediate(resolve))
 
@@ -21,16 +24,29 @@ class Element {
   hidden = false
   value = ""
   textContent = ""
+  min = ""
   max = ""
+  step = ""
+  required = false
   validationMessage = ""
   readonly type: string
   private readonly callbacks = new Map<string, Callback>()
 
   constructor(type = "text") { this.type = type }
 
-  checkValidity() { return !this.max || Number(this.value) <= Number(this.max) }
+  checkValidity() {
+    if (this.disabled) return true
+    if (this.validationMessage) return false
+    if (!this.value) return !this.required
+    if (this.type !== "number") return true
+    const n = Number(this.value)
+    if (!Number.isFinite(n) || (this.min && n < Number(this.min)) || (this.max && n > Number(this.max))) return false
+    if (this.step === "any") return true
+    const steps = (n - Number(this.min)) / Number(this.step || 1)
+    return Math.abs(steps - Math.round(steps)) < 1e-8
+  }
   setCustomValidity(message: string) { this.validationMessage = message }
-  reportValidity() { return !this.validationMessage }
+  reportValidity() { return this.checkValidity() }
   focus() {}
   closest() { return null }
 
@@ -82,7 +98,9 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
   const getElement = (id: string) => {
     let element = controls.get(id)
     if (!element) {
-      element = new Element(["send-audio", "mute-local", "match-kodi-display"].includes(id) ? "checkbox" : "text")
+      const markup = pageMarkup.match(new RegExp('<input id="' + id + '"[^>]*>'))?.[0] ?? ""
+      element = new Element(markup.match(/type="([^"]+)"/)?.[1])
+      element.required = markup.includes(" required")
       controls.set(id, element)
     }
     return element
@@ -155,7 +173,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
           Object.assign(preferences, changes)
           return new Response(null, { status: 204 })
         }
-        return ok({ videoBitsPerSecond: 20_000_000, kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, maxChunkBytes, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
+        return ok({ ...defaults, maxChunkBytes, preferences })
       case "/api/display-scale": return ok({ scale: displayScale })
       case "/api/kodi-display": {
         const mode = await readDisplay(JSON.parse(String(options.body)))
@@ -805,7 +823,7 @@ test("A change in native tab pixels stops capture even if the frame size is unch
   assert.ok(ui.requests.some(request => request.url.endsWith("/stop")))
 })
 
-for (const [width, height] of [[1280, 720], [1920, 1080], [2560, 1440]]) {
+for (const [width, height] of [[1280, 720], [1920, 1080], [1600, 900]]) {
   test(`New Window keeps recording when ${width} × ${height} loses exactly two rows`, async () => {
     const ui = page({ userAgent: "Macintosh Chrome/159.0.0.0", devicePixelRatio: 2, supportsAvc3: true })
     await wait()
@@ -1151,4 +1169,20 @@ test("An older playback response cannot overwrite a failed replay", async () => 
   finish({ speed: 1 })
   await wait()
   assert.match(ui.controls("status").textContent, /offline/)
+})
+
+test("The real form limits reject oversize windows and off-step values", async () => {
+  const ui = page()
+  await wait()
+  await chooseWindow(ui, { width: 2560, height: 1440 })
+  assert.equal(ui.openRequests.length, 0)
+  for (const [id, value] of [["max-width", "319"], ["fps", "61"], ["chunk-ms", "275"], ["keyframe-ms", "550"],
+    ["video-mbps", "20.05"], ["segment-seconds", "1.85"], ["start-buffer", "5.55"], ["kodi-port", ""]]) {
+    const field = ui.controls(id)
+    field.value = value
+    assert.equal(field.checkValidity(), false, id)
+    assert.equal(field.reportValidity(), false, id)
+  }
+  ui.controls("fps").value = "59.94006"
+  assert.equal(ui.controls("fps").reportValidity(), true)
 })

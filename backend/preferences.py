@@ -5,26 +5,17 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from urllib.parse import urlsplit
 
+from capture_limits import NUMBER_RULES, valid_number
 from kodi import local_kodi_host
 
 
 DEFAULT_PATH = Path.home() / "Library" / "Application Support" / "Tab to Kodi" / "settings.json"
-INTEGER_RANGES = {
-    "max-width": (320, 1920), "max-height": (180, 1080),
-    "audio-kbps": (32, 320), "kodi-port": (1, 65535), "keyframe-ms": (500, 6000),
-    "chunk-ms": (250, 1000), "playlist-size": (3, 20),
-}
-NUMBER_RANGES = {"fps": (1, 60), "video-mbps": (1, 100), "segment-seconds": (1, 10), "start-buffer": (1, 200)}
 MAX_EDITORS = 128
 
 
 def valid_preference(name, value):
-    if name in INTEGER_RANGES:
-        low, high = INTEGER_RANGES[name]
-        return type(value) is int and low <= value <= high
-    if name in NUMBER_RANGES:
-        low, high = NUMBER_RANGES[name]
-        return type(value) in (int, float) and low <= value <= high
+    if name in NUMBER_RULES:
+        return valid_number(name, value)
     if name in ("send-audio", "mute-local", "match-kodi-display"):
         return isinstance(value, bool)
     if not isinstance(value, str):
@@ -58,7 +49,7 @@ class Preferences:
             raise OSError("Invalid saved preferences.") from error
         if not isinstance(saved, dict):
             raise OSError("Invalid saved preferences.")
-        return saved
+        return {key: value for key, value in saved.items() if valid_preference(key, value)}
 
     def update(self, editor, revision, changes):
         if not isinstance(editor, str) or len(editor) != 36 or type(revision) is not int or not 1 <= revision < 2**53:

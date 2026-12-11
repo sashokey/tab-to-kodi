@@ -16,7 +16,10 @@ type WindowCapture = { source: "manual"; size: FrameSize } | { source: "kodi"; s
 type DisplayLookup = { destination: string } & (
   { state: "loading" } | { state: "ready"; mode: KodiDisplayMode; checkedAt: number } | { state: "error"; message: string }
 )
+type NumberRule = { min: number; max: number; step: number | "any" }
 type ServerSettings = {
+  numberRules: Record<string, NumberRule>
+  kodiRanges: [number, number][]
   maxMediaBytes: number
   maxChunkBytes: number
   videoBitsPerSecond: number
@@ -210,13 +213,13 @@ function destinationKey({ kodiHost, kodiPort }: KodiDestination): string {
 function validKodiHost(host: string): boolean {
   const octets = host.split(".")
   if (octets.length !== 4 || octets.some(octet => !/^(0|[1-9]\d{0,2})$/.test(octet) || Number(octet) > 255)) return false
-  const [first, second] = octets.map(Number)
-  return first === 10 || first === 127 || (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
+  const address = octets.reduce((value, octet) => value * 256 + Number(octet), 0)
+  return settings?.kodiRanges.some(([low, high]) => address >= low && address <= high) ?? false
 }
 
 function validDestination({ kodiHost, kodiPort }: KodiDestination): boolean {
-  return validKodiHost(kodiHost) && Number.isInteger(kodiPort) && kodiPort >= 1 && kodiPort <= 65535
+  const rule = settings?.numberRules["kodi-port"]
+  return !!rule && validKodiHost(kodiHost) && Number.isInteger(kodiPort) && kodiPort >= rule.min && kodiPort <= rule.max
 }
 
 function currentDisplayLookup(): DisplayLookup | undefined {
@@ -584,6 +587,12 @@ function restoreSettings(config: ServerSettings) {
   }
   const saved = config.preferences ?? {}
   for (const id of FIELD_IDS) {
+    const rule = config.numberRules[id]
+    if (rule) {
+      controls[id].min = String(rule.min)
+      controls[id].max = String(rule.max)
+      controls[id].step = String(rule.step)
+    }
     const fallback = defaults[id]
     const value = saved[id]
     if (typeof fallback === "boolean") controls[id].checked = typeof value === "boolean" ? value : fallback
@@ -909,7 +918,7 @@ async function stopCapture(message?: string, tone = "normal", keepalive = false)
 async function initialize() {
   try {
     const config = await readJson<ServerSettings>("/api/settings")
-    if (!config.hls || !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0 ||
+    if (!config.hls || !config.numberRules || !Array.isArray(config.kodiRanges) || !Number.isSafeInteger(config.maxChunkBytes) || config.maxChunkBytes <= 0 ||
         !Number.isSafeInteger(config.maxMediaBytes) || config.maxMediaBytes <= 0) {
       throw new Error("Restart the local server and reload this page to use the new dashboard.")
     }

@@ -118,11 +118,11 @@
           <h2>Capture settings</h2>
           <fieldset id="capture-settings" disabled>
             <div class="form-grid">
-              <label>Max width <input id="max-width" type="number" min="320" max="1920" required></label>
-              <label>Max height <input id="max-height" type="number" min="180" max="1080" required></label>
-              <label>FPS <input id="fps" type="number" min="1" max="60" step="any" required></label>
-              <label>Video target (Mbps) <input id="video-mbps" type="number" min="1" max="100" step="0.1" required></label>
-              <label>Audio target (kbps) <input id="audio-kbps" type="number" min="32" max="320" required></label>
+              <label>Max width <input id="max-width" type="number" required></label>
+              <label>Max height <input id="max-height" type="number" required></label>
+              <label>FPS <input id="fps" type="number" required></label>
+              <label>Video target (Mbps) <input id="video-mbps" type="number" required></label>
+              <label>Audio target (kbps) <input id="audio-kbps" type="number" required></label>
             </div>
             <div id="kodi-display-fields" hidden>
               <label class="check"><input id="match-kodi-display" type="checkbox"> Match Kodi display</label>
@@ -139,12 +139,12 @@
           <summary>Connection and HLS settings</summary>
           <fieldset id="advanced-settings" class="form-grid" disabled>
             <label>Kodi IPv4 address <input id="kodi-host" spellcheck="false" required></label>
-            <label>Kodi TCP port <input id="kodi-port" type="number" min="1" max="65535" required></label>
-            <label>Keyframe interval (ms) <input id="keyframe-ms" type="number" min="500" max="6000" step="100" required></label>
-            <label>Upload chunk (ms) <input id="chunk-ms" type="number" min="250" max="1000" step="50" required></label>
-            <label>HLS segment target (s) <input id="segment-seconds" type="number" min="1" max="10" step="0.1" required></label>
-            <label>HLS window (segments) <input id="playlist-size" type="number" min="3" max="20" required></label>
-            <label>Start buffer (s) <input id="start-buffer" type="number" min="1" step="0.1" required></label>
+            <label>Kodi TCP port <input id="kodi-port" type="number" required></label>
+            <label>Keyframe interval (ms) <input id="keyframe-ms" type="number" required></label>
+            <label>Upload chunk (ms) <input id="chunk-ms" type="number" required></label>
+            <label>HLS segment target (s) <input id="segment-seconds" type="number" required></label>
+            <label>HLS window (segments) <input id="playlist-size" type="number" required></label>
+            <label>Start buffer (s) <input id="start-buffer" type="number" required></label>
           </fieldset>
           <p class="hint" id="server-info"></p>
         </details>

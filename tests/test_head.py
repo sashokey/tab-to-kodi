@@ -103,6 +103,19 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(self.request(server, "POST", {"window-resolution": "1920x1080"})[0], 400)
         self.assertEqual(self.request(server, "GET")[1]["preferences"], {"max-width": 1280})
 
+    def test_numeric_steps_apply_on_edit_and_restore(self):
+        server = self.server()
+        for key, invalid in (("keyframe-ms", 550), ("chunk-ms", 275), ("video-mbps", 20.05),
+                             ("segment-seconds", 1.85), ("start-buffer", 5.55)):
+            with self.subTest(key=key):
+                self.assertEqual(self.request(server, "POST", {key: invalid})[0], 400)
+        self.path.parent.mkdir(exist_ok=True)
+        self.path.write_text(json.dumps({"fps": 59.94006, "keyframe-ms": 550, "window-resolution": "1920x1080"}))
+        settings = self.request(server, "GET")[1]
+        self.assertEqual(settings["preferences"], {"fps": 59.94006})
+        self.assertEqual(settings["numberRules"]["keyframe-ms"], {"min": 500, "max": 6000, "step": 100})
+        self.assertEqual(self.request(server, "POST", {"keyframe-ms": 600, "chunk-ms": 300})[0], 204)
+
     def test_preferences_are_only_accessible_to_the_local_page(self):
         server = self.server()
         self.assertEqual(self.request(server, "POST", {"fps": 25}, origin="https://example.test")[0], 403)
@@ -418,6 +431,13 @@ class WindowTimingTest(unittest.TestCase):
                 with self.assertRaisesRegex(RequestError, "memory"):
                     app.sessions.start({"segmentSeconds": 6, "playlistSize": 8, "videoBitsPerSecond": 100_000_000})
                 process.assert_not_called()
+
+    def test_session_validation_observes_editor_precision_and_types(self):
+        from pipeline import HlsSettings
+        for key, invalid in (("segmentSeconds", 1.85), ("keyframeMs", 550), ("videoBitsPerSecond", 20_050_000),
+                             ("audioBitsPerSecond", True), ("playlistSize", 3.5), ("startBufferSeconds", 5.55)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                HlsSettings.from_request({key: invalid})
 
     def test_exact_decimal_limit_is_accepted(self):
         from pipeline import HlsSettings

@@ -9,11 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
 
+from capture_limits import NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
 from hls import MAX_MEDIA_BYTES, HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
-from kodi import Kodi, local_kodi_host
-from pipeline import HlsSettings, Stream, numeric_setting
-from preferences import DEFAULT_PATH, NUMBER_RANGES, Preferences, valid_preference
+from kodi import KODI_NETWORKS, Kodi, local_kodi_host
+from pipeline import HlsSettings, Stream
+from preferences import DEFAULT_PATH, Preferences
 from sessions import Busy, Ended, Sessions
 
 ROOT = Path(__file__).resolve().parent
@@ -49,7 +50,7 @@ class AppServer(ThreadingHTTPServer):
     def kodi_destination(self, options):
         try:
             host = local_kodi_host(options.get("kodiHost", self.kodi.host))
-            port = numeric_setting(options, "kodiPort", self.kodi.port, 1, 65535, int)
+            port = capture_number(options, "kodiPort", self.kodi.port, "kodi-port")
         except ValueError as error:
             raise RequestError(400, str(error)) from error
         return Kodi(host, port)
@@ -123,6 +124,8 @@ class Handler(BaseHTTPRequestHandler):
                 "videoBitsPerSecond": self.server.video_bitrate,
                 "maxMediaBytes": MAX_MEDIA_BYTES,
                 "maxChunkBytes": MAX_CHUNK_BYTES,
+                "numberRules": NUMBER_RULES,
+                "kodiRanges": [[int(net.network_address), int(net.broadcast_address)] for net in KODI_NETWORKS],
                 "kodiHost": self.server.kodi.host,
                 "kodiPort": self.server.kodi.port,
                 "httpPort": self.server.server_port,
@@ -152,8 +155,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/display-scale":
             point = self.read_settings()
             try:
-                x = numeric_setting(point, "x", None, -(2**31), 2**31 - 1, int)
-                y = numeric_setting(point, "y", None, -(2**31), 2**31 - 1, int)
+                x, y = point.get("x"), point.get("y")
+                if not all(type(v) is int and -(2**31) <= v < 2**31 for v in (x, y)):
+                    raise ValueError("Invalid coordinates.")
                 scale = display_scale_at(x, y)
             except ValueError as error:
                 raise RequestError(400, "Invalid display coordinates.") from error
@@ -204,13 +208,13 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             raise RequestError(502, str(error)) from error
         width, height, fps = mode["width"], mode["height"], mode["fps"]
-        maximum_fps = NUMBER_RANGES["fps"][1]
+        maximum_fps = NUMBER_RULES["fps"]["max"]
         if maximum_fps < fps <= maximum_fps + FPS_ROUNDING_TOLERANCE:
             fps = maximum_fps
         supported = (
-            valid_preference("max-width", width)
-            and valid_preference("max-height", height)
-            and valid_preference("fps", fps)
+            valid_number("max-width", width)
+            and valid_number("max-height", height)
+            and valid_number("fps", fps)
         )
         if not supported:
             raise RequestError(422, f"Kodi's display mode {width} × {height} at {fps:g} Hz is outside the capture limits.")
@@ -395,9 +399,9 @@ def options():
             args.kodi_host = local_kodi_host(args.kodi_host)
         except ValueError as error:
             parser.error(str(error))
-    if not 0 <= args.port <= 65535 or not 1 <= args.kodi_port <= 65535:
+    if not 0 <= args.port <= 65535 or not valid_number("kodi-port", args.kodi_port):
         parser.error("Ports must be in range 1–65535 (0 selects a free local port).")
-    if not 1 <= args.video_mbps <= 100:
+    if not valid_number("video-mbps", args.video_mbps):
         parser.error("Video bitrate must be between 1 and 100 Mbps.")
     return args
 
