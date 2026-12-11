@@ -109,7 +109,7 @@ class Telemetry:
             result = subprocess.run(
                 [self._ffprobe, "-v", "warning", "-f", "mpegts", "-show_packets",
                  "-show_streams", "-show_entries",
-                 "stream=codec_name,codec_type,width,height,profile,level,pix_fmt,channels,channel_layout,sample_rate"
+                 "stream=codec_name,codec_type,width,height,profile,pix_fmt,channels,channel_layout,sample_rate"
                  ":stream_tags=:stream_disposition=:packet=codec_type,size,pts_time,flags",
                  "-of", "json", "pipe:0"],
                 input=data, capture_output=True, check=True, timeout=2,

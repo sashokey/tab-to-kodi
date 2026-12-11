@@ -108,8 +108,6 @@ type Playback = {
   audioDecoder?: string | null
   audioSampleRate?: string | null
   audioLayout?: string | null
-  droppedFrames?: string | null
-  skippedFrames?: string | null
 }
 
 const AVC3_MIME_TYPE = "video/mp4;codecs=avc3,mp4a.40.2"
@@ -131,7 +129,7 @@ const STAT_IDS = [
   "measured-fps", "bitrate", "captured-video", "captured-audio", "local-audio", "recorder-format", "recorder-targets",
   "queued", "ingested", "upload-errors", "window-size", "peak-rate", "segment", "video-format", "audio-format",
   "rates", "frame-count", "audio-packets", "frame-gap", "gap-count", "corrupt", "delivered",
-  "delivery-errors", "kodi-state", "kodi-position", "kodi-video", "kodi-audio", "kodi-drops",
+  "delivery-errors", "kodi-state", "kodi-position", "kodi-video", "kodi-audio",
 ] as const
 type FieldId = typeof FIELD_IDS[number]
 type PreferenceId = FieldId | "source" | "window-url"
@@ -815,7 +813,6 @@ async function refreshKodi(active: CaptureSession, monitor: PlaybackMonitor) {
   showStat("kodi-position", join(position, playback?.cachePercent != null && playback.cachePercent + "% cache" || undefined))
   showStat("kodi-video", join(resolution(playback?.video), playback?.fps && unit(playback.fps, "FPS"), playback?.videoDecoder || playback?.video?.codec))
   showStat("kodi-audio", join(playback?.audioDecoder || playback?.audio?.codec, playback?.audioSampleRate && unit(playback.audioSampleRate, "Hz"), playback?.audioLayout || unit(playback?.audio?.channels, "ch")))
-  showStat("kodi-drops", playback ? pair(playback.droppedFrames, playback.skippedFrames) ?? "Unavailable" : undefined)
 }
 
 async function refresh(active: CaptureSession) {
@@ -890,7 +887,7 @@ async function stopCapture(message?: string, tone = "normal", keepalive = false)
   if (active.recorder.state !== "inactive") active.recorder.stop()
   active.captured.getTracks().forEach(track => track.stop())
   showStat("kodi-state", "Capture stopped")
-  for (const id of ["kodi-position", "kodi-video", "kodi-audio", "kodi-drops"] as const) showStat(id)
+  for (const id of ["kodi-position", "kodi-video", "kodi-audio"] as const) showStat(id)
   showStat("captured-video")
   showStat("captured-audio")
   showStat("local-audio", "Capture released")

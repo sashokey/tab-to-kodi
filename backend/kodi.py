@@ -28,8 +28,6 @@ PLAYER_LABELS = {
     "audioDecoder": "Player.Process(audiodecoder)",
     "audioSampleRate": "Player.Process(audiosamplerate)",
     "audioLayout": "Player.Process(audiochannels)",
-    "droppedFrames": "VideoPlayer.DroppedFrames",
-    "skippedFrames": "VideoPlayer.SkippedFrames",
 }
 
 

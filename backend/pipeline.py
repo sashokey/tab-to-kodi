@@ -124,25 +124,24 @@ class Stream:
 
     def has_start_buffer(self, duration=None):
         if duration is None:
-            with self.hls.window() as (segments, _):
-                duration = window_seconds(segments)
+            duration = window_seconds(self.hls.window())
         return microseconds(duration) >= microseconds(self.settings.start_buffer_seconds)
 
     def status(self):
-        with self.hls.window() as (segments, _):
-            duration = window_seconds(segments)
-            byte_count = sum(segment.size for segment in segments)
-            error = self.process_error()
-            return {
-                "ready": error is None and self.has_start_buffer(duration),
-                "error": error,
-                "bufferSeconds": round(duration, 1),
-                "averageMbps": bitrate(byte_count, duration),
-                "peakSegmentMbps": max((bitrate(segment.size, segment.seconds) for segment in segments), default=None),
-                "segmentCount": len(segments),
-                "latest": self.telemetry.sample(segments, self.hls),
-                "transfer": self.telemetry.transfer(),
-            }
+        segments = self.hls.window()
+        duration = window_seconds(segments)
+        byte_count = sum(segment.size for segment in segments)
+        error = self.process_error()
+        return {
+            "ready": error is None and self.has_start_buffer(duration),
+            "error": error,
+            "bufferSeconds": round(duration, 1),
+            "averageMbps": bitrate(byte_count, duration),
+            "peakSegmentMbps": max((bitrate(segment.size, segment.seconds) for segment in segments), default=None),
+            "segmentCount": len(segments),
+            "latest": self.telemetry.sample(segments, self.hls),
+            "transfer": self.telemetry.transfer(),
+        }
 
     def close(self):
         with self._play_lock:

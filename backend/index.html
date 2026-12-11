@@ -38,7 +38,7 @@
     h2 { margin: 0 0 14px; font-size: 1.15rem; }
     p { margin: 0; color: var(--muted); }
     .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-    button, input, select {
+    button, input {
       font: inherit;
       color: inherit;
       border: 1px solid var(--control-line);
@@ -46,8 +46,8 @@
       border-radius: 8px;
     }
     button { font-weight: 650; padding: 8px 14px; cursor: pointer; }
-    :is(button,input,select,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-    :is(button,input,select):disabled { opacity: .48; cursor: default; }
+    :is(button,input,summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    :is(button,input):disabled { opacity: .48; cursor: default; }
     button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
     #status { color: var(--text); font-weight: 600; min-height: 1.5em; overflow-wrap: anywhere; }
     #status[data-tone="error"] { border-inline-start: 2px solid var(--accent); padding-inline-start: 10px; }
@@ -65,7 +65,7 @@
     fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
     .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
     label { display: grid; gap: 4px; color: var(--label); font-size: .9rem; }
-    input, select { width: 100%; min-width: 0; padding: 6px 9px; }
+    input { width: 100%; min-width: 0; padding: 6px 9px; }
     input:is([type=checkbox],[type=radio]) { width: auto; }
     #source-settings legend { color: var(--muted); padding: 0; margin-bottom: 6px; }
     .source-choices { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -74,7 +74,6 @@
     #window-fields { margin-top: 12px; }
     #open-window { margin-top: 10px; }
     .check { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; }
-    .divider { border-top: 1px solid var(--line); margin: 18px 0; }
     .hint { margin-top: 12px; font-size: .83rem; }
     @media (max-width: 760px) {
       body { padding: 20px 14px; }
@@ -193,7 +192,6 @@
             <div><dt>Position / cache</dt><dd id="kodi-position">—</dd></div>
             <div><dt>Video</dt><dd id="kodi-video">—</dd></div>
             <div><dt>Audio</dt><dd id="kodi-audio">—</dd></div>
-            <div><dt>Dropped / skipped frames</dt><dd id="kodi-drops">—</dd></div>
           </dl>
         </section>
       </div>

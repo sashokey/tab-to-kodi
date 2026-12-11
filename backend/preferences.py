@@ -31,8 +31,6 @@ def valid_preference(name, value):
         return False
     if name == "source":
         return value in ("existing", "new")
-    if name == "window-resolution":
-        return value in ("1920x1080", "1600x900", "1280x720")
     try:
         if name == "kodi-host":
             local_kodi_host(value)

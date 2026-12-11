@@ -211,17 +211,9 @@ class HlsBuffer:
         finally:
             self._release(media)
 
-    @contextmanager
     def window(self):
         with self._lock:
-            segments = self._window
-            media = self._segments[segments[-1].name] if segments else None
-            if media is not None:
-                media.readers += 1
-        try:
-            yield segments, media.data if media is not None else None
-        finally:
-            self._release(media)
+            return self._window
 
     def close(self):
         with self._lock:

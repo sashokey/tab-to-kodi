@@ -77,7 +77,7 @@ class PreferencesTest(unittest.TestCase):
         first = {
             "kodi-host": "192.168.0.7", "kodi-port": 9091, "video-mbps": 24.5,
             "send-audio": False, "start-buffer": 7.5, "source": "new", "match-kodi-display": True,
-            "window-url": "https://example.test/video", "window-resolution": "1280x720",
+            "window-url": "https://example.test/video",
         }
         self.assertEqual(self.request(server, "POST", first), (204, None))
         self.assertEqual(self.request(server, "POST", {"fps": 59.94006}), (204, None))
@@ -86,6 +86,7 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(response["preferences"], {**first, "fps": 59.94006})
         self.assertEqual(response["videoBitsPerSecond"], 20_000_000)
+        self.assertNotIn("kodiAddress", response)
         self.assertEqual(response["maxChunkBytes"], 24 * 1024 * 1024)
 
     def test_rejects_invalid_values_without_overwriting_saved_preferences(self):
@@ -95,6 +96,12 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(self.request(server, "POST", {"fps": 25})[0], 204)
         self.assertEqual(self.request(server, "POST", {"fps": 30, "kodi-port": 0})[0], 400)
         self.assertEqual(self.request(server, "GET")[1]["preferences"], {"fps": 25})
+
+    def test_legacy_resolution_does_not_override_current_capture_dimensions(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "POST", {"max-width": 1280})[0], 204)
+        self.assertEqual(self.request(server, "POST", {"window-resolution": "1920x1080"})[0], 400)
+        self.assertEqual(self.request(server, "GET")[1]["preferences"], {"max-width": 1280})
 
     def test_preferences_are_only_accessible_to_the_local_page(self):
         server = self.server()
@@ -263,8 +270,7 @@ class HlsUploadTest(unittest.TestCase):
         playlist = self.playlist(1, 1)
         self.put("tab.m3u8", playlist)
         self.assertEqual(self.request("GET", "tab.m3u8")[0], 404)
-        with self.stream.hls.window() as window:
-            self.assertEqual(window, ((), None))
+        self.assertEqual(self.stream.hls.window(), ())
         name = "segment-000001.ts"
         headers = "Transfer-Encoding: chunked\r\n"
         self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\nc")[0], 400)
@@ -272,7 +278,8 @@ class HlsUploadTest(unittest.TestCase):
         self.assertEqual(self.request("PUT", name, headers, b"2\r\nab\r\n3\r\ncde\r\n0\r\n\r\n")[0], 204)
         self.assertEqual(self.request("GET", name)[2], b"abcde")
         self.assertEqual(self.request("GET", "tab.m3u8")[2], playlist)
-        with self.stream.hls.window() as ((segment,), data):
+        segment, = self.stream.hls.window()
+        with self.stream.hls.read(name) as data:
             self.assertEqual((segment.name, segment.seconds, segment.size, data), (name, 1.8, 5, b"abcde"))
 
     def test_retains_each_removed_segment_for_its_longest_window_plus_its_duration(self):

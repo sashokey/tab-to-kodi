@@ -50,7 +50,6 @@ struct LauncherTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         let entry = directory.appendingPathComponent("server.py")
         try """
-        import signal
         import time
 
         print('{"url":"http://127.0.0.1:8090/"}', flush=True)

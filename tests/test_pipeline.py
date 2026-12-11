@@ -167,6 +167,7 @@ class PipelineTest(unittest.TestCase):
             self.assertGreater(state["averageMbps"], 0)
             self.assertEqual(state["transfer"]["ingestedBytes"], source.stat().st_size)
             self.assertEqual(state["latest"]["video"]["codec_name"], "h264")
+            self.assertNotIn("level", state["latest"]["video"])
             self.assertEqual(state["latest"]["audio"]["codec_name"], "aac")
             self.assertGreater(state["latest"]["measuredFps"], 9)
             self.assertEqual(self.request("POST", path + "/play", b"")[0], 502)

@@ -155,7 +155,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
           Object.assign(preferences, changes)
           return new Response(null, { status: 204 })
         }
-        return ok({ videoBitsPerSecond: 20_000_000, kodiAddress: "127.0.0.1:9090", kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, maxChunkBytes, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
+        return ok({ videoBitsPerSecond: 20_000_000, kodiHost: "127.0.0.1", kodiPort: 9090, httpPort: 8090, maxMediaBytes: 671088640, maxChunkBytes, hls: { segmentSeconds: 1.8, playlistSize: 8, startBufferSeconds: 5.5 }, preferences })
       case "/api/display-scale": return ok({ scale: displayScale })
       case "/api/kodi-display": {
         const mode = await readDisplay(JSON.parse(String(options.body)))
@@ -413,7 +413,7 @@ test("Start captures tab audio, sends ordered MP4, and allows Kodi to retry", as
   await wait()
   assert.match(ui.controls("status").textContent, /Playing/)
   assert.match(ui.controls("kodi-video").textContent, /59\.940 FPS/)
-  assert.equal(ui.controls("kodi-drops").textContent, "Unavailable")
+  assert.match(ui.controls("kodi-state").textContent, /Speed 1×/)
   assert.equal(ui.controls("destination").textContent, "127.0.0.1:9090")
   await ui.controls("stop").click()
   assert.equal(ui.stoppedTracks, 2)

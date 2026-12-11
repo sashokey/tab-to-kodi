@@ -41,7 +41,7 @@ class KodiTCPTest(unittest.TestCase):
             Kodi("192.0.2.42", 9999).play(8090, "/hls/capture/tab.m3u8")
         self.http.assert_not_called()
 
-    def test_reads_matching_stream_and_distinguishes_unavailable_drop_counts(self):
+    def test_reads_matching_stream_using_supported_process_labels(self):
         tcp = self.connect.return_value.__enter__.return_value
         tcp.recv.side_effect = [
             json.dumps({"id": 1, "result": {"item": {
@@ -59,7 +59,11 @@ class KodiTCPTest(unittest.TestCase):
         self.assertEqual(stats["cachePercent"], 100)
         self.assertEqual(stats["fps"], "59.940")
         self.assertEqual(stats["videoDecoder"], "amc-h264")
-        self.assertIsNone(stats["droppedFrames"])
+        labels = json.loads(tcp.sendall.call_args.args[0])["params"]["labels"]
+        self.assertEqual(set(labels), {
+            "Player.Process(videofps)", "Player.Process(videodecoder)", "Player.Process(audiodecoder)",
+            "Player.Process(audiosamplerate)", "Player.Process(audiochannels)",
+        })
 
     def test_ignores_player_data_for_another_video(self):
         tcp = self.connect.return_value.__enter__.return_value
