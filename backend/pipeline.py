@@ -44,6 +44,14 @@ class HlsSettings:
         }
 
 
+class Buffering(RuntimeError):
+    pass
+
+
+class StreamFailed(RuntimeError):
+    pass
+
+
 class Stream:
     def __init__(self, ffmpeg, settings, kodi, port):
         self.id = uuid.uuid4().hex
@@ -93,7 +101,19 @@ class Stream:
                 raise Ended
             yield
 
+    def playback(self):
+        try:
+            return self.kodi.telemetry(self.playlist_path)
+        except OSError:
+            return None
+
     def play(self):
+        with self._active_playback():
+            error = self.process_error()
+            if error:
+                raise StreamFailed(error)
+            if not self.has_start_buffer():
+                raise Buffering("Waiting for enough HLS video to start.")
         self.kodi.play(self._port, self.playlist_path, self._active_playback)
 
     def upload(self, data):

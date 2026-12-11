@@ -379,6 +379,27 @@ class HlsUploadTest(unittest.TestCase):
         header, body = request.output.split(b"\r\n\r\n")
         self.assertEqual((int(header.split()[1]), body), (204, b""))
 
+    def test_malformed_hls_input_is_not_published(self):
+        for headers, body in (
+            ("Content-Length: 3\r\n", b"ab"),
+            ("Content-Length: 2\r\nTransfer-Encoding: chunked\r\n", b"ab"),
+            ("Transfer-Encoding: chunked\r\n", b"z\r\n"),
+        ):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.request("PUT", "segment-000001.ts", headers, body)[0], 400)
+                self.assertEqual(self.request("GET", "segment-000001.ts")[0], 404)
+
+    def test_playback_policy_applies_outside_http_and_after_stop(self):
+        from sessions import Ended
+        self.process.poll.return_value = None
+        with patch.object(Kodi, "play") as play:
+            with self.assertRaisesRegex(RuntimeError, "Waiting"):
+                self.stream.play()
+            self.server.sessions.stop(self.stream.id)
+            with self.assertRaises(Ended):
+                self.stream.play()
+            play.assert_not_called()
+
     def test_ffmpeg_sends_loopback_uploads_directly(self):
         self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))
 

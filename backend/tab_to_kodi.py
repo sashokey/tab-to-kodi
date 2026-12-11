@@ -3,39 +3,30 @@ import json
 import re
 import shutil
 import signal
-import socket
 import sys
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from capture_limits import NUMBER_RULES, capture_number, valid_number
 from display import display_scale_at
-from hls import MAX_MEDIA_BYTES, HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
+from hls import MAX_MEDIA_BYTES
+from http_transport import CONNECTION_ERRORS, HttpHandler, RequestError
+from media_http import HlsUpload, MAX_CHUNK_BYTES, receive_chunk, send_hls
 from kodi import KODI_NETWORKS, Kodi, local_kodi_host
-from pipeline import HlsSettings, Stream
+from pipeline import Buffering, HlsSettings, Stream, StreamFailed
 from preferences import DEFAULT_PATH, Preferences
 from sessions import Busy, Ended, Sessions
 
 ROOT = Path(__file__).resolve().parent
-CONNECTION_ERRORS = (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout)
-MAX_CHUNK_BYTES = 24 * 1024 * 1024
 IDLE_TIMEOUT_SECONDS = 30
 FPS_ROUNDING_TOLERANCE = 0.0001
 SESSION_ROUTE = re.compile(r"/api/session/([0-9a-f]{32})(?:/(data|play|stop|kodi))?")
 HLS_ROUTE = re.compile(r"/hls/([0-9a-f]{32})/([^/]+)")
-CHUNK_SIZE = re.compile(rb"[0-9a-fA-F]{1,16}")
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/favicon.png": ("favicon.png", "image/png"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
-
-
-class RequestError(Exception):
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
 
 
 class AppServer(ThreadingHTTPServer):
@@ -73,13 +64,7 @@ class AppServer(ThreadingHTTPServer):
             super().server_close()
 
 
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-
-    def setup(self):
-        self.request.settimeout(15)
-        super().setup()
-
+class Handler(HttpHandler):
     def do_GET(self):
         self.dispatch(self.read_route)
 
@@ -107,7 +92,8 @@ class Handler(BaseHTTPRequestHandler):
     def read_route(self):
         media = HLS_ROUTE.fullmatch(self.path)
         if media:
-            self.send_hls(*media.groups())
+            stream = self.server.sessions.get(media[1])
+            send_hls(stream, media[2], self.client_address[0], self.command, self.reply)
             return
         self.require_local_page()
         asset = STATIC.get(self.path)
@@ -139,11 +125,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if session and session[2] == "kodi":
             stream = self.server.sessions.get(session[1])
-            try:
-                playback = stream.kodi.telemetry(stream.playlist_path)
-            except OSError:
-                playback = None
-            self.json_reply(200, {"playback": playback})
+            self.json_reply(200, {"playback": stream.playback()})
             return
         raise RequestError(404, "Not found.")
 
@@ -193,11 +175,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         stream = self.server.sessions.get(stream_id)
         if action == "data":
-            self.receive_chunk(stream)
-            self.reply(204)
+            receive_chunk(stream, self.headers, self.rfile)
         else:
-            self.play_stream(stream)
-            self.reply(204)
+            try:
+                stream.play()
+            except Buffering as error:
+                raise RequestError(409, str(error)) from error
+            except StreamFailed as error:
+                raise RequestError(503, str(error)) from error
+            except RuntimeError as error:
+                raise RequestError(502, str(error)) from error
+        self.reply(204)
 
     def reply_kodi_display(self):
         kodi = self.server.kodi_destination(self.read_settings())
@@ -230,159 +218,15 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST" and self.headers.get("Origin") != f"http://{host}":
             raise RequestError(403, "Invalid origin.")
 
-    def read_settings(self, max_size=4096):
-        try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if size == 0:
-                return {}
-            if not 0 < size <= max_size:
-                raise ValueError("Invalid settings size.")
-            settings = json.loads(self.rfile.read(size))
-            if not isinstance(settings, dict):
-                raise ValueError("Invalid settings object.")
-            return settings
-        except (ValueError, UnicodeError) as error:
-            message = "Invalid settings." if self.path == "/api/settings" else "Invalid stream settings."
-            raise RequestError(400, message) from error
-
     def receive_hls(self):
         self.require_local_page()
         match = HLS_ROUTE.fullmatch(self.path)
         if not match:
             raise RequestError(404, "Not found.")
         stream_id, filename = match.groups()
-        if filename != PLAYLIST_NAME and not SEGMENT_NAME.fullmatch(filename):
-            raise RequestError(404, "Not found.")
         stream = self.server.sessions.get(stream_id)
-        try:
-            stream.hls.receive(filename, self.read_hls_body)
-        except HlsLimitExceeded as error:
-            raise RequestError(413, str(error)) from error
-        except FileNotFoundError as error:
-            raise RequestError(404, "This capture has ended.") from error
-        except ValueError as error:
-            raise RequestError(400, str(error)) from error
+        HlsUpload(self.headers, self.rfile).receive(stream.hls, filename)
         self.reply(204)
-
-    def read_hls_body(self, reserve):
-        encodings = self.headers.get_all("Transfer-Encoding", [])
-        lengths = self.headers.get_all("Content-Length", [])
-        body = BytesIO()
-        if not lengths and [value.lower() for value in encodings] == ["chunked"]:
-            self.read_hls_chunks(body, reserve)
-        elif not encodings and len(lengths) == 1 and re.fullmatch(r"[0-9]{1,20}", lengths[0]):
-            length = int(lengths[0])
-            reserve(length)
-            self.copy_hls_bytes(body, length)
-        else:
-            raise RequestError(400, "Invalid HLS upload framing.")
-        return body.getvalue()
-
-    def read_hls_chunks(self, body, reserve):
-        while True:
-            header = self.rfile.readline(128)
-            size = header[:-2].split(b";", 1)[0]
-            if not header.endswith(b"\r\n") or not CHUNK_SIZE.fullmatch(size):
-                raise RequestError(400, "Invalid HLS chunk size.")
-            length = int(size, 16)
-            reserve(body.tell() + length)
-            self.copy_hls_bytes(body, length)
-            if self.rfile.read(2) != b"\r\n":
-                raise RequestError(400, "Incomplete HLS chunk.")
-            if not length:
-                return
-
-    def copy_hls_bytes(self, body, length):
-        while length:
-            data = self.rfile.read(min(length, 64 * 1024))
-            if not data:
-                raise RequestError(400, "Incomplete HLS upload.")
-            body.write(data)
-            length -= len(data)
-
-    def send_hls(self, stream_id, filename):
-        stream = self.server.sessions.get(stream_id)
-        peer = self.client_address[0]
-        if peer not in ("127.0.0.1", stream.kodi.host):
-            raise RequestError(403, "HLS is available to Kodi.")
-        if filename == PLAYLIST_NAME:
-            content_type = "application/vnd.apple.mpegurl"
-        elif SEGMENT_NAME.fullmatch(filename):
-            content_type = "video/mp2t"
-        else:
-            raise RequestError(404, "Not found.")
-        count_segment = self.command == "GET" and peer == stream.kodi.host and filename != PLAYLIST_NAME
-        try:
-            with stream.hls.read(filename) as body:
-                self.reply(200, body, content_type, keep_alive=True)
-        except FileNotFoundError as error:
-            if count_segment:
-                stream.telemetry.record(missingSegments=1)
-            raise RequestError(404, "This segment is not available.") from error
-        except CONNECTION_ERRORS:
-            if count_segment:
-                stream.telemetry.record(interruptedSegments=1)
-            raise
-        if count_segment:
-            stream.telemetry.record(segmentsServed=1, bytesServed=len(body))
-
-    def receive_chunk(self, stream):
-        try:
-            size = int(self.headers["Content-Length"])
-        except (TypeError, ValueError) as error:
-            stream.telemetry.record(uploadErrors=1)
-            raise RequestError(411, "Invalid chunk size.") from error
-        if not 0 < size <= MAX_CHUNK_BYTES:
-            stream.telemetry.record(uploadErrors=1)
-            raise RequestError(413, "The capture chunk is too large or empty.")
-        data = self.rfile.read(size)
-        if len(data) != size:
-            stream.telemetry.record(uploadErrors=1)
-            raise RequestError(400, "The capture chunk was incomplete.")
-        try:
-            stream.upload(data)
-        except (BrokenPipeError, ValueError) as error:
-            stream.telemetry.record(uploadErrors=1)
-            detail = stream.process_error() or "The HLS process stopped receiving video."
-            raise RequestError(503, detail) from error
-
-    def play_stream(self, stream):
-        error = stream.process_error()
-        if error:
-            raise RequestError(503, error)
-        if not stream.has_start_buffer():
-            raise RequestError(409, "Waiting for enough HLS video to start.")
-        try:
-            stream.play()
-        except RuntimeError as error:
-            raise RequestError(502, str(error)) from error
-
-    def json_reply(self, status, payload):
-        self.reply(status, json.dumps(payload).encode(), "application/json")
-
-    def reply(self, status, body=b"", content_type=None, *, keep_alive=False):
-        if (not keep_alive or "Transfer-Encoding" in self.headers or
-                self.headers.get_all("Content-Length", ["0"]) != ["0"]):
-            self.close_connection = True
-        self.send_response(status)
-        if self.close_connection:
-            self.send_header("Connection", "close")
-        if content_type:
-            self.send_header("Content-Type", content_type)
-        if status != 204:
-            self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
-        )
-        self.end_headers()
-        if body and self.command != "HEAD":
-            self.wfile.write(body)
-
-    def log_message(self, *_):
-        pass
 
 
 def options():
