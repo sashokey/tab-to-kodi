@@ -38,7 +38,7 @@ class ShutdownTest(unittest.TestCase):
                 app.shutdown()
                 worker.join(timeout=2)
             self.assertFalse(worker.is_alive())
-        self.assertEqual(stream._process.returncode, 0)
+        self.assertEqual(stream.encoder.returncode, 0)
 
     def test_shutdown_waits_for_an_in_progress_stop_and_rejects_new_sessions(self):
         entered, release = threading.Event(), threading.Event()
@@ -84,8 +84,26 @@ class ShutdownTest(unittest.TestCase):
                 release.set()
                 self.assertTrue(done.wait(1))
 
+    def test_encoder_owns_input_and_shutdown(self):
+        from encoder import FFmpegProcess
+
+        with patch("subprocess.Popen") as launch:
+            child = launch.return_value
+            child.poll.return_value = None
+            child.stdin = io.BytesIO()
+            encoder = FFmpegProcess("ffmpeg", HlsSettings(), 8090, "/hls/test/tab.m3u8")
+            self.addCleanup(encoder.close)
+            encoder.write(b"frame", lambda: None)
+            self.assertEqual(child.stdin.getvalue(), b"frame")
+            launch.call_args.kwargs["stderr"].write(b"bad input")
+            child.poll.return_value = 1
+            self.assertIn("bad input", encoder.error())
+            encoder.close()
+            self.assertTrue(child.stdin.closed)
+            self.assertTrue(launch.call_args.kwargs["stderr"].closed)
+
     def test_idle_process_sees_end_of_input_before_signals(self):
-        with patch("pipeline.subprocess.Popen") as start:
+        with patch("subprocess.Popen") as start:
             child = start.return_value
             child.poll.return_value = None
             child.stdin = io.BytesIO()
@@ -98,7 +116,7 @@ class ShutdownTest(unittest.TestCase):
             child.kill.assert_not_called()
 
     def test_blocked_upload_cannot_hold_shutdown_open(self):
-        with patch("pipeline.subprocess.Popen") as start, ThreadPoolExecutor(2) as pool:
+        with patch("subprocess.Popen") as start, ThreadPoolExecutor(2) as pool:
             child = start.return_value
             child.poll.return_value = None
             entered, release = threading.Event(), threading.Event()
@@ -142,4 +160,4 @@ class ShutdownTest(unittest.TestCase):
     def test_real_ffmpeg_exits_on_an_empty_pipe(self):
         stream = Stream(shutil.which("ffmpeg"), HlsSettings(), Kodi("127.0.0.1", 9090), 8090)
         stream.close()
-        self.assertGreaterEqual(stream._process.returncode, 0)
+        self.assertGreaterEqual(stream.encoder.returncode, 0)

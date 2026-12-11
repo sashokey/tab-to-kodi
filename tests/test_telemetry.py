@@ -16,6 +16,19 @@ class TelemetryTest(unittest.TestCase):
         from telemetry import packet_stats
         self.packet_stats = packet_stats
 
+    def test_window_summary_reports_rates_and_transfer_without_starting_ffmpeg(self):
+        from hls import Segment
+        from telemetry import Telemetry
+
+        telemetry = Telemetry()
+        telemetry.record(ingestedChunks=2)
+        report = telemetry.summary([Segment("part.ts", 2, 1_000_000)], 2)
+        self.assertEqual(report["segmentCount"], 1)
+        self.assertEqual(report["averageMbps"], 4)
+        self.assertEqual(report["peakSegmentMbps"], 4)
+        self.assertEqual(report["transfer"]["ingestedChunks"], 2)
+        self.assertIsNone(report["latest"])
+
     def test_video_audio_and_container_rates_use_the_same_interval(self):
         packets = [
             {"codec_type": "video", "size": "1000", "pts_time": "1.0", "flags": "K__"},
@@ -90,7 +103,7 @@ class ProbeTest(unittest.TestCase):
             completed.set()
             return SimpleNamespace(stdout=b"{}", stderr=b"")
 
-        with patch("pipeline.subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
+        with patch("subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
                 patch("telemetry.subprocess.run", side_effect=inspect), ThreadPoolExecutor(1) as pool:
             process.return_value.poll.return_value = None
             stream = Stream("ffmpeg", HlsSettings(1, 3, 1), Kodi("127.0.0.1", 9090), 8090)
@@ -121,7 +134,7 @@ class ProbeTest(unittest.TestCase):
         from kodi import Kodi
         from pipeline import HlsSettings, Stream
 
-        with patch("pipeline.subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
+        with patch("subprocess.Popen") as process, patch("telemetry.shutil.which", return_value="ffprobe"), \
                 patch("telemetry.threading.Thread") as worker:
             process.return_value.poll.return_value = None
             stream = Stream("ffmpeg", HlsSettings(1, 3, 1), Kodi("127.0.0.1", 9090), 8090)

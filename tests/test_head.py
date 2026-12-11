@@ -247,7 +247,7 @@ class SessionDeliveryTest(unittest.TestCase):
         Handler(connection, ("127.0.0.1", 0), self.server)
         return int(connection.output.split()[1])
 
-    @patch("pipeline.subprocess.Popen")
+    @patch("subprocess.Popen")
     def test_lost_reply_releases_new_stream_for_immediate_retry(self, launch):
         def disconnect():
             raise BrokenPipeError
@@ -256,7 +256,7 @@ class SessionDeliveryTest(unittest.TestCase):
         self.assertEqual(self.post("/api/session"), 201)
         self.assertEqual(launch.call_count, 2)
 
-    @patch("pipeline.subprocess.Popen")
+    @patch("subprocess.Popen")
     def test_busy_check_prevents_another_capture_picker(self, launch):
         self.assertEqual(self.post("/api/session"), 201)
         self.assertEqual(self.post("/api/session/check"), 409)
@@ -268,7 +268,7 @@ class HlsUploadTest(unittest.TestCase):
     def setUp(self):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
         self.addCleanup(self.server.server_close)
-        with patch("pipeline.subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
+        with patch("subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
             self.process = popen.return_value
             self.process.poll.return_value = 0
             self.stream = self.server.sessions.start({"playlistSize": 3, "startBufferSeconds": 3})
@@ -563,7 +563,7 @@ class WindowTimingTest(unittest.TestCase):
             HlsSettings.from_request({**options, "audioBitsPerSecond": 320000})
 
     def test_preflight_validates_the_destination_and_memory_without_starting_ffmpeg(self):
-        with patch("pipeline.subprocess.Popen") as process:
+        with patch("subprocess.Popen") as process:
             for options, status in (({}, 204), ({"kodiHost": "8.8.8.8"}, 400),
                                     ({"segmentSeconds": 6, "videoBitsPerSecond": 100_000_000}, 400)):
                 self.assertEqual(json.loads(preflight(json.dumps(options).encode()))["status"], status)
@@ -572,7 +572,7 @@ class WindowTimingTest(unittest.TestCase):
     def test_unaffordable_windows_never_launch_ffmpeg(self):
         from tab_to_kodi import RequestError
         with MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000) as app:
-            with patch("pipeline.subprocess.Popen") as process:
+            with patch("subprocess.Popen") as process:
                 with self.assertRaisesRegex(RequestError, "memory"):
                     app.sessions.start({"segmentSeconds": 6, "playlistSize": 8, "videoBitsPerSecond": 100_000_000})
                 process.assert_not_called()
@@ -621,7 +621,7 @@ class WindowTimingTest(unittest.TestCase):
     def test_ready_and_play_use_the_same_unrounded_window(self):
         from pipeline import Stream, HlsSettings
         for last, expected in (("1.199999", False), ("1.200000", True)):
-            with self.subTest(last=last), patch("pipeline.subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
+            with self.subTest(last=last), patch("subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
                 popen.return_value.poll.return_value = None
                 stream = Stream("ffmpeg", HlsSettings(1.2, 10, 12), Kodi("127.0.0.1", 9090), 8090)
                 self.addCleanup(stream.close)

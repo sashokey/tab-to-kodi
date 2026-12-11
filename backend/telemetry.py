@@ -70,6 +70,17 @@ class Telemetry:
         with self._counts_lock:
             return dict(self._counts)
 
+    def summary(self, segments, duration):
+        byte_count = sum(segment.size for segment in segments)
+        return {
+            "bufferSeconds": round(duration, 1),
+            "averageMbps": bitrate(byte_count, duration),
+            "peakSegmentMbps": max((bitrate(segment.size, segment.seconds) for segment in segments), default=None),
+            "segmentCount": len(segments),
+            "latest": self.latest(segments),
+            "transfer": self.transfer(),
+        }
+
     def schedule(self, segment, hls):
         with self._work:
             if self._closed or self._ffprobe is None or self._requested == segment:
