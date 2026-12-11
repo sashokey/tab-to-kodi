@@ -1,53 +1,73 @@
-namespace KodiPlayback {
-  export function stopMonitoring(active: CaptureSession) {
-    clearInterval(active.monitor?.timer)
-    active.monitor = undefined
+type PlaybackMonitor = { polling: boolean; timer?: number }
+
+class KodiPlayback {
+  private monitor?: PlaybackMonitor
+  private ready = false
+  private attempted = false
+  private connecting = false
+  private closed = false
+
+  constructor(private readonly path: string, private readonly changed: () => void) {}
+
+  get canOpen() { return this.ready && !this.connecting && !this.closed }
+
+  async updateReady(ready: boolean) {
+    this.ready = ready
+    if (ready && !this.attempted) await this.open()
   }
 
-  async function refreshKodi(active: CaptureSession, monitor: PlaybackMonitor) {
-    if (!Capture.isCurrent(active) || active.monitor !== monitor || monitor.polling) return
+  close() {
+    this.closed = true
+    this.stopMonitoring()
+  }
+
+  private stopMonitoring() {
+    clearInterval(this.monitor?.timer)
+    this.monitor = undefined
+  }
+
+  private async refresh(monitor: PlaybackMonitor) {
+    if (this.monitor !== monitor || monitor.polling) return
     monitor.polling = true
     let playback: Playback | null
     try {
-      playback = (await Server.readJson<{ playback: Playback | null }>(active.path + "/kodi")).playback
+      playback = (await Server.readJson<{ playback: Playback | null }>(this.path + "/kodi")).playback
     } catch {
       playback = null
     } finally {
       monitor.polling = false
     }
-    if (!Capture.isCurrent(active) || active.monitor !== monitor) return
-    Dashboard.updatePlayback(playback)
+    if (this.monitor === monitor) Dashboard.updatePlayback(playback)
   }
 
-  export async function open(active: CaptureSession) {
-    if (!active.ready || active.connecting) return
-    stopMonitoring(active)
+  async open() {
+    if (!this.canOpen) return
+    this.stopMonitoring()
     Dashboard.clearPlayback()
-    active.playAttempted = true
-    active.connecting = true
-    enableControls()
+    this.attempted = true
+    this.connecting = true
+    this.changed()
     show("Opening the stream in Kodi…")
     try {
-      await Server.request(active.path + "/play", "POST")
-      if (Capture.isCurrent(active)) {
-        show("Waiting for Kodi to confirm playback…")
-        const monitor: PlaybackMonitor = { polling: false }
-        active.monitor = monitor
-        monitor.timer = setInterval(() => refreshKodi(active, monitor), 5000)
-        void refreshKodi(active, monitor)
-      }
+      await Server.request(this.path + "/play", "POST")
+      if (this.closed) return
+      show("Waiting for Kodi to confirm playback…")
+      const monitor: PlaybackMonitor = { polling: false }
+      this.monitor = monitor
+      monitor.timer = setInterval(() => this.refresh(monitor), 5000)
+      void this.refresh(monitor)
     } catch (error) {
-      if (!Capture.isCurrent(active)) return
+      if (this.closed) return
       if (error instanceof Server.RequestError && error.status === 409) {
-        active.ready = false
-        active.playAttempted = false
+        this.ready = false
+        this.attempted = false
         show("Building the HLS buffer…")
       } else {
         show(errorMessage(error), "error")
       }
     } finally {
-      active.connecting = false
-      enableControls()
+      this.connecting = false
+      if (!this.closed) this.changed()
     }
   }
 }

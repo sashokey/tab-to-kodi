@@ -30,7 +30,6 @@ type StreamOptions = {
   chunkMs: number
   server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number }
 }
-type PlaybackMonitor = { polling: boolean; timer?: number }
 type CaptureSession = {
   path: string
   captured: MediaStream
@@ -40,11 +39,8 @@ type CaptureSession = {
   mimeType: string
   windowFrameSizes?: WindowFrameSizes
   lastVideoSize?: string
-  ready?: boolean
-  connecting?: boolean
+  playback: KodiPlayback
   polling?: boolean
-  monitor?: PlaybackMonitor
-  playAttempted?: boolean
   timer?: number
 }
 type Video = {

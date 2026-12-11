@@ -1267,6 +1267,22 @@ test("A Kodi acknowledgement alone does not confirm playback", async () => {
   assert.doesNotMatch(status(), /Playing|Paused/)
 })
 
+test("A detached player cannot update a later capture", async () => {
+  let finish!: (value: { speed: number }) => void
+  const pending = new Promise<{ speed: number }>(resolve => { finish = resolve })
+  const ui = page({ firstPlayStatus: 200, readPlayback: () => pending })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await ui.controls("stop").click()
+  await ui.controls("start").click()
+  finish({ speed: 1 })
+  await wait()
+  assert.match(ui.controls("status").textContent, /Building/)
+  assert.equal(ui.controls("play").disabled, true)
+  assert.equal(ui.controls("kodi-state").textContent, "—")
+})
+
 test("An older playback response cannot overwrite a failed replay", async () => {
   let finish!: (value: { speed: number }) => void
   const pending = new Promise<{ speed: number }>(resolve => { finish = resolve })

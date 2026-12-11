@@ -3,11 +3,10 @@ namespace Capture {
 
   let changing = false
 
-  export function isCurrent(active: CaptureSession) { return session === active }
   export function busy() { return changing || !!session }
   export function canStop() { return !!session && !changing }
-  export function canPlay() { return canStop() && !!session?.ready && !session.connecting }
-  export function play() { if (session) return KodiPlayback.open(session) }
+  export function canPlay() { return canStop() && !!session?.playback.canOpen }
+  export function play() { return session?.playback.open() }
 
   export async function startCapture() {
     if (!settings || busy() || SourceWindow.isOpening()) return
@@ -42,6 +41,7 @@ namespace Capture {
       const path = "/api/session/" + id
       const active: CaptureSession = {
         path,
+        playback: new KodiPlayback(path, enableControls),
         captured,
         recorder,
         uploads: new UploadQueue(path + "/data", settings, message => {
@@ -128,10 +128,7 @@ namespace Capture {
       }
       Dashboard.updateCaptureStats(active)
       Dashboard.updateStreamStats(state, active)
-      active.ready = state.ready
-      if (state.ready && !active.playAttempted) {
-        await KodiPlayback.open(active)
-      }
+      await active.playback.updateReady(state.ready)
       enableControls()
     } catch (error) {
       if (session === active) await stopCapture(errorMessage(error), "error")
@@ -153,7 +150,7 @@ namespace Capture {
     changing = true
     clearInterval(active.timer)
     active.uploads.close()
-    KodiPlayback.stopMonitoring(active)
+    active.playback.close()
     if (active.recorder.state !== "inactive") active.recorder.stop()
     active.captured.getTracks().forEach(track => track.stop())
     Dashboard.release()
