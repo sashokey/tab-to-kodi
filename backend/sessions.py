@@ -20,12 +20,16 @@ class Sessions:
         self._closed = False
         self._lock = Condition()
 
-    def start(self, options):
+    def check_available(self):
         with self._lock:
             if self._closed:
                 raise Ended
             if self._active is not None or self._draining is not None:
                 raise Busy
+
+    def start(self, options):
+        with self._lock:
+            self.check_available()
             self._active = self._start_stream(options)
             return self._active
 

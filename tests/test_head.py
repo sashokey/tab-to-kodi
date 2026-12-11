@@ -208,6 +208,34 @@ class DisplayScaleTest(unittest.TestCase):
         self.assertEqual(self.request({"x": 1, "y": 25}, origin="https://example.test")[0], 403)
 
 
+class SessionDeliveryTest(unittest.TestCase):
+    def setUp(self):
+        self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
+        self.addCleanup(self.server.server_close)
+
+    def post(self, path, on_body=None):
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 2\r\n"
+        connection = MemoryConnection(path, "POST", headers, b"{}", on_body)
+        Handler(connection, ("127.0.0.1", 0), self.server)
+        return int(connection.output.split()[1])
+
+    @patch("pipeline.subprocess.Popen")
+    def test_lost_reply_releases_new_stream_for_immediate_retry(self, launch):
+        def disconnect():
+            raise BrokenPipeError
+
+        self.post("/api/session", disconnect)
+        self.assertEqual(self.post("/api/session"), 201)
+        self.assertEqual(launch.call_count, 2)
+
+    @patch("pipeline.subprocess.Popen")
+    def test_busy_check_prevents_another_capture_picker(self, launch):
+        self.assertEqual(self.post("/api/session"), 201)
+        self.assertEqual(self.post("/api/session/check"), 409)
+        self.assertEqual(self.post("/api/session"), 409)
+        launch.assert_called_once()
+
+
 class HlsUploadTest(unittest.TestCase):
     def setUp(self):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)

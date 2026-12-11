@@ -33,6 +33,21 @@ class SessionsTest(unittest.TestCase):
         self.assertEqual(self.closed, ["first"])
         self.assertIsNot(self.sessions.start("second"), stream)
 
+    def test_availability_includes_draining_and_closed_sessions(self):
+        pending = []
+        self.sessions.start("capture")
+        self.now = 31
+        self.sessions.expire(pending.append)
+        try:
+            with self.assertRaises(Busy):
+                self.sessions.check_available()
+        finally:
+            pending[0]()
+        self.sessions.check_available()
+        self.sessions.close()
+        with self.assertRaises(Ended):
+            self.sessions.check_available()
+
     def test_an_active_upload_renews_the_expiry(self):
         stream = self.sessions.start("capture")
         stream.last_upload = 20

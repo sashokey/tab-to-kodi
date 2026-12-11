@@ -185,6 +185,7 @@ class Handler(HttpHandler):
             return
         if self.path == "/api/session/check":
             self.server.stream_options(self.read_settings())
+            self.server.sessions.check_available()
             self.reply(204)
             return
         if self.path == "/api/session":
@@ -193,7 +194,11 @@ class Handler(HttpHandler):
                 stream = self.server.sessions.start(options)
             except OSError as error:
                 raise RequestError(500, "Could not start FFmpeg.") from error
-            self.json_reply(201, {"id": stream.id})
+            try:
+                self.json_reply(201, {"id": stream.id})
+            except OSError:
+                self.server.sessions.stop(stream.id)
+                raise
             return
         match = SESSION_ROUTE.fullmatch(self.path)
         if not match or match[2] not in ("data", "play", "stop"):
