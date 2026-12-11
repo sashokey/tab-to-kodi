@@ -334,6 +334,18 @@ class HlsUploadTest(unittest.TestCase):
             self.assertEqual(post("/play"), 404)
             tcp.sendall.assert_not_called()
 
+    def test_accepted_open_has_no_speculative_playback_payload(self):
+        self.process.poll.return_value = None
+        for index in range(1, 3):
+            self.put(f"segment-{index:06d}.ts", b"media")
+        self.put("tab.m3u8", self.playlist(1, 2))
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\n"
+        request = MemoryConnection("/api/session/" + self.stream.id + "/play", "POST", headers)
+        with patch.object(Kodi, "play"):
+            Handler(request, ("127.0.0.1", 0), self.server)
+        header, body = request.output.split(b"\r\n\r\n")
+        self.assertEqual((int(header.split()[1]), body), (204, b""))
+
     def test_ffmpeg_sends_loopback_uploads_directly(self):
         self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))
 

@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(204)
         else:
             self.play_stream(stream)
-            self.json_reply(200, {"playing": True})
+            self.reply(204)
 
     def reply_kodi_display(self):
         kodi = self.server.kodi_destination(self.read_settings())

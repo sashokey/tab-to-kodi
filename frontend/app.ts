@@ -32,6 +32,7 @@ type StreamOptions = {
   chunkMs: number
   server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number }
 }
+type PlaybackMonitor = { polling: boolean; timer?: number }
 type CaptureSession = {
   path: string
   captured: MediaStream
@@ -47,10 +48,9 @@ type CaptureSession = {
   ready?: boolean
   connecting?: boolean
   polling?: boolean
-  kodiPolling?: boolean
+  monitor?: PlaybackMonitor
   playAttempted?: boolean
   timer?: number
-  kodiTimer?: number
 }
 type Video = {
   width?: number
@@ -790,18 +790,25 @@ function updateStreamStats(state: StreamStatus, active: CaptureSession) {
   showStat("delivery-errors", pair(transfer.missingSegments, transfer.interruptedSegments))
 }
 
-async function refreshKodi(active: CaptureSession) {
-  if (session !== active || active.kodiPolling) return
-  active.kodiPolling = true
+function stopMonitoring(active: CaptureSession) {
+  clearInterval(active.monitor?.timer)
+  active.monitor = undefined
+}
+
+async function refreshKodi(active: CaptureSession, monitor: PlaybackMonitor) {
+  if (session !== active || active.monitor !== monitor || monitor.polling) return
+  monitor.polling = true
   let playback: Playback | null
   try {
     playback = (await readJson<{ playback: Playback | null }>(active.path + "/kodi")).playback
   } catch {
     playback = null
   } finally {
-    active.kodiPolling = false
+    monitor.polling = false
   }
-  if (session !== active) return
+  if (session !== active || active.monitor !== monitor) return
+  if (playback?.speed == null) show("Kodi playback is unconfirmed for this stream.")
+  else show(playback.speed === 0 ? "Paused on Kodi." : "Playing on Kodi.")
   const time = playback?.time
   const position = time && [time.hours, time.minutes, time.seconds].map(value => String(value || 0).padStart(2, "0")).join(":")
   showStat("kodi-state", playback ? "Speed " + playback.speed + "×" : "No data for this stream")
@@ -838,6 +845,7 @@ async function refresh(active: CaptureSession) {
 async function playOnKodi() {
   const active = session
   if (!active?.ready || active.connecting) return
+  stopMonitoring(active)
   active.playAttempted = true
   active.connecting = true
   enableControls()
@@ -845,10 +853,11 @@ async function playOnKodi() {
   try {
     await request(active.path + "/play", "POST")
     if (session === active) {
-      show("Playing on Kodi.")
-      clearInterval(active.kodiTimer)
-      active.kodiTimer = setInterval(() => refreshKodi(active), 5000)
-      refreshKodi(active)
+      show("Waiting for Kodi to confirm playback…")
+      const monitor: PlaybackMonitor = { polling: false }
+      active.monitor = monitor
+      monitor.timer = setInterval(() => refreshKodi(active, monitor), 5000)
+      void refreshKodi(active, monitor)
     }
   } catch (error) {
     if (session !== active) return
@@ -877,7 +886,7 @@ async function stopCapture(message?: string, tone = "normal", keepalive = false)
   session = undefined
   changing = true
   clearInterval(active.timer)
-  clearInterval(active.kodiTimer)
+  stopMonitoring(active)
   if (active.recorder.state !== "inactive") active.recorder.stop()
   active.captured.getTracks().forEach(track => track.stop())
   showStat("kodi-state", "Capture stopped")

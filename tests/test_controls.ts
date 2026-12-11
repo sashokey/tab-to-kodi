@@ -51,7 +51,8 @@ class Element {
 
 function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
-  stopFailure = "", firstPlayStatus = 502,
+  stopFailure = "", firstPlayStatus = 502, retryFailure = false,
+  readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
     ({ width: 1920, height: 1080, fps: 59.94006 }),
   createSession = async () => {},
@@ -77,6 +78,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
   let stoppedTracks = 0
   let playCount = 0
   let poll: Callback | undefined
+  let pollKodi: Callback | undefined
   const getElement = (id: string) => {
     let element = controls.get(id)
     if (!element) {
@@ -169,7 +171,7 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
           video: { codec_name: "h264", width: 1920, height: 1018 } },
         transfer: { segmentsServed: 4, missingSegments: 0, interruptedSegments: 0 },
       })
-      case "/api/session/capture/kodi": return ok({ playback: { fps: "59.940", speed: 1, cachePercent: 100 } })
+      case "/api/session/capture/kodi": return ok({ playback: await readPlayback() })
       case "/api/session/capture/data": return new Response(null, { status: 204 })
       case "/api/session/capture/stop": return stopFailure
         ? new Response(JSON.stringify({ error: stopFailure }), { status: 500 })
@@ -179,8 +181,8 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
         if (playCount === 1 && firstPlayStatus === 409) {
           return new Response(JSON.stringify({ error: "Waiting for enough HLS video to start." }), { status: 409 })
         }
-        if (playCount === 1 && firstPlayStatus === 502) return new Response(JSON.stringify({ error: "Kodi is offline." }), { status: 502 })
-        return ok({ playing: true })
+        if ((playCount === 1 && firstPlayStatus === 502) || (retryFailure && playCount > 1)) return new Response(JSON.stringify({ error: "Kodi is offline." }), { status: 502 })
+        return new Response(null, { status: 204 })
       default: throw new Error("Unexpected request " + url)
     }
   }
@@ -218,7 +220,11 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
     performance: { now: () => now },
     crypto,
     fetch,
-    setInterval(callback: Callback, period: number) { if (period === 1000) poll = callback; return period },
+    setInterval(callback: Callback, period: number) {
+      if (period === 1000) poll = callback
+      if (period === 5000) pollKodi = callback
+      return period
+    },
     clearInterval() {},
     setTimeout(callback: Callback) { frameDeadline = callback; return 1 },
     clearTimeout() { frameDeadline = undefined },
@@ -243,6 +249,10 @@ function page({ maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAu
       videoEvents.dispatchEvent(new Event("ended"))
     },
     previewAttached: () => preview.srcObject !== null,
+    tickKodi: () => {
+      assert.ok(pollKodi)
+      return pollKodi()
+    },
     tick: () => {
       assert.ok(poll)
       return poll()
@@ -400,8 +410,8 @@ test("Start captures tab audio, sends ordered MP4, and allows Kodi to retry", as
   assert.equal(configured.segmentSeconds, 1.8)
   assert.equal(ui.controls("play").disabled, false)
   await ui.controls("play").click()
-  assert.match(ui.controls("status").textContent, /Playing/)
   await wait()
+  assert.match(ui.controls("status").textContent, /Playing/)
   assert.match(ui.controls("kodi-video").textContent, /59\.940 FPS/)
   assert.equal(ui.controls("kodi-drops").textContent, "Unavailable")
   assert.equal(ui.controls("destination").textContent, "127.0.0.1:9090")
@@ -1108,4 +1118,37 @@ test("An invalid server upload limit cannot start the recorder", async () => {
   const ui = page({ maxChunkBytes: 0 })
   await wait()
   assert.equal(ui.controls("start").disabled, true)
+})
+
+test("A Kodi acknowledgement alone does not confirm playback", async () => {
+  let playback: { speed: number } | null = null
+  const ui = page({ firstPlayStatus: 200, readPlayback: async () => playback })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await wait()
+  const status = () => ui.controls("status").textContent
+  assert.doesNotMatch(status(), /Playing/)
+  playback = { speed: 1 }
+  await ui.tickKodi()
+  assert.match(status(), /Playing/)
+  playback = { speed: 0 }
+  await ui.tickKodi()
+  assert.match(status(), /Paused/)
+  playback = null
+  await ui.tickKodi()
+  assert.doesNotMatch(status(), /Playing|Paused/)
+})
+
+test("An older playback response cannot overwrite a failed replay", async () => {
+  let finish!: (value: { speed: number }) => void
+  const pending = new Promise<{ speed: number }>(resolve => { finish = resolve })
+  const ui = page({ firstPlayStatus: 200, readPlayback: () => pending, retryFailure: true })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  await ui.controls("play").click()
+  finish({ speed: 1 })
+  await wait()
+  assert.match(ui.controls("status").textContent, /offline/)
 })

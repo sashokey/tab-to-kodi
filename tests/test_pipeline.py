@@ -170,7 +170,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(state["latest"]["audio"]["codec_name"], "aac")
             self.assertGreater(state["latest"]["measuredFps"], 9)
             self.assertEqual(self.request("POST", path + "/play", b"")[0], 502)
-            self.assertEqual(self.request("POST", path + "/play", b"")[0], 200)
+            self.assertEqual(self.request("POST", path + "/play", b""), (204, b""))
             message = self.kodi.requests[-1]
             self.assertEqual(message["method"], "Player.Open")
             url = urlsplit(message["params"]["item"]["file"])
