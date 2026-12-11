@@ -51,7 +51,7 @@ class Element {
 
 function page({ surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
-  stopFailure = "",
+  stopFailure = "", firstPlayStatus = 502,
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
     ({ width: 1920, height: 1080, fps: 59.94006 }),
   createSession = async () => {},
@@ -176,7 +176,10 @@ function page({ surface = "browser", includeAudio = true, legacyServer = false, 
         : new Response(null, { status: 204 })
       case "/api/session/capture/play":
         playCount++
-        if (playCount === 1) return new Response(JSON.stringify({ error: "Kodi is offline." }), { status: 502 })
+        if (playCount === 1 && firstPlayStatus === 409) {
+          return new Response(JSON.stringify({ error: "Waiting for enough HLS video to start." }), { status: 409 })
+        }
+        if (playCount === 1 && firstPlayStatus === 502) return new Response(JSON.stringify({ error: "Kodi is offline." }), { status: 502 })
         return ok({ playing: true })
       default: throw new Error("Unexpected request " + url)
     }
@@ -1063,3 +1066,15 @@ for (const source of ["existing", "new"]) {
     }
   })
 }
+
+test("Only a temporary buffer refusal retries automatically on a ready poll", async () => {
+  for (const [firstPlayStatus, expected] of [[409, 2], [502, 1], [200, 1]]) {
+    const ui = page({ firstPlayStatus })
+    await wait()
+    await ui.controls("start").click()
+    await ui.tick()
+    await ui.tick()
+    await ui.tick()
+    assert.equal(ui.requests.filter(request => request.url.endsWith("/play")).length, expected)
+  }
+})

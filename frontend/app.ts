@@ -441,11 +441,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "The capture failed."
 }
 
+class RequestError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
+}
+
 async function request(path: string, method = "GET", body?: BodyInit, keepalive = false): Promise<Response> {
   const response = await fetch(path, { method, body, keepalive, signal: AbortSignal.timeout(12000) })
   if (!response.ok) {
     const data: unknown = await response.json()
-    throw new Error(isRecord(data) && typeof data.error === "string" ? data.error : "Request failed.")
+    throw new RequestError(response.status, isRecord(data) && typeof data.error === "string" ? data.error : "Request failed.")
   }
   return response
 }
@@ -823,7 +829,14 @@ async function playOnKodi() {
       refreshKodi(active)
     }
   } catch (error) {
-    if (session === active) show(errorMessage(error), "error")
+    if (session !== active) return
+    if (error instanceof RequestError && error.status === 409) {
+      active.ready = false
+      active.playAttempted = false
+      show("Building the HLS buffer…")
+    } else {
+      show(errorMessage(error), "error")
+    }
   } finally {
     active.connecting = false
     enableControls()
