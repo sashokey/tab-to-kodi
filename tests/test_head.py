@@ -654,6 +654,27 @@ def preflight(body):
 
 
 class WindowTimingTest(unittest.TestCase):
+    def test_over_budget_explains_the_largest_admissible_rate(self):
+        options = {"segmentSeconds": 3, "keyframeMs": 3000, "playlistSize": 4}
+        for rate in (89000000, 87500000):
+            rejected = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": rate}).encode()))
+            self.assertEqual(rejected["status"], 400)
+            self.assertIn("87.4 Mbps", rejected["body"])
+            self.assertIn("640 MiB", rejected["body"])
+        accepted = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 87400000}).encode()))
+        self.assertEqual(accepted["status"], 204)
+
+    def test_rate_advice_also_fits_the_fragment_limit(self):
+        options = {"segmentSeconds": 2, "keyframeMs": 6000, "playlistSize": 3}
+        denied = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 100000000}).encode()))
+        self.assertEqual(denied["status"], 400)
+        self.assertIn("44.7 Mbps", denied["body"])
+        accepted = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 44700000}).encode()))
+        self.assertEqual(accepted["status"], 204)
+        higher = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 44800000}).encode()))
+        self.assertEqual(higher["status"], 400)
+        self.assertIn("queue", higher["body"])
+
     def test_invalid_utf8_is_a_client_error(self):
         response = json.loads(preflight(b"\xff"))
         self.assertEqual(response["status"], 400)

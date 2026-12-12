@@ -134,8 +134,9 @@ def render_playlist(body, target, prefix):
 
 
 class LivePlaylist:
-    def __init__(self, target_seconds, pending_limit):
+    def __init__(self, target_seconds, pending_limit, check_target):
         self._target_seconds = target_seconds
+        self._check_target = check_target
         self._pending_limit = pending_limit
         self._pending = {}
         self._published_at = None
@@ -160,6 +161,15 @@ class LivePlaylist:
         if len(self._pending) > self._pending_limit:
             del self._pending[min(self._pending)]
 
+    def _initial_target(self, declared, longest):
+        target = max(1, self._target_seconds, declared)
+        if self._check_target and target > self._target_seconds:
+            try:
+                self._check_target(target, longest)
+            except ValueError as error:
+                raise HlsLimitExceeded(f"First target {target} s. {error}") from error
+        return target
+
     def publish(self, resolve_segments, recover_from):
         window = self.window
         target = self._target_seconds
@@ -171,10 +181,14 @@ class LivePlaylist:
                 continue
             declared = TARGET_TAG.search(body)
             if declared:
+                longest = max(item.seconds for item in incoming)
                 if not window:
-                    target = max(1, target, int(declared[1]))
-                if any(microseconds(item.seconds) >= (target + 0.5) * MICROSECONDS_PER_SECOND for item in incoming):
-                    raise HlsDurationExceeded("A segment exceeded the fixed HLS target duration. Restart the capture.")
+                    target = self._initial_target(int(declared[1]), longest)
+                if microseconds(longest) >= (target + 0.5) * MICROSECONDS_PER_SECOND:
+                    raise HlsDurationExceeded(
+                        f"Segment duration {longest:.3f} s exceeds the fixed target {target} s. "
+                        "Reduce the keyframe interval before restarting."
+                    )
                 extended = live_window(window, incoming, target, recover_from)
                 if extended is None:
                     continue
@@ -199,7 +213,7 @@ class LivePlaylist:
 
 
 class HlsBuffer:
-    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0):
+    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0, check_target=None):
         self._playlist_size = playlist_size
         self._pending_limit = 2 * playlist_size
         self._max_media_bytes = max_media_bytes
@@ -207,7 +221,7 @@ class HlsBuffer:
         self._upload_lock = threading.Lock()
         self._segments = {}
         self._media_bytes = 0
-        self._playlist = LivePlaylist(target_seconds, self._pending_limit)
+        self._playlist = LivePlaylist(target_seconds, self._pending_limit, check_target)
         self._failure = None
         self._closed = False
 

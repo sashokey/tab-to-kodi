@@ -64,3 +64,31 @@ class StreamStatusTest(unittest.TestCase):
         self.stream.hls.receive("tab.m3u8", lambda reserve: playlist)
         self.stream.hls.receive("segment-000001.ts", lambda reserve: bytes(2_000_000))
         self.assertEqual(self.stream.status()["averageMbps"], 4)
+
+    def test_a_higher_first_target_must_fit_even_if_the_playlist_arrives_first(self):
+        playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nsegment-000000.ts\n"
+        for order in ("media", "playlist"):
+            with self.subTest(first=order), patch("subprocess.Popen") as launch:
+                launch.return_value.poll.return_value = None
+                settings = HlsSettings.from_request({"videoBitsPerSecond": 100000000,
+                                                     "playlistSize": 3, "startBufferSeconds": 5})
+                stream = Stream("ffmpeg", settings, Kodi("127.0.0.1", 9090), 8090)
+                self.addCleanup(stream.close)
+                parts = [("segment-000000.ts", b"video"), ("tab.m3u8", playlist)]
+                if order == "playlist":
+                    parts.reverse()
+                with self.assertRaisesRegex(ValueError, "6 s.*memory"):
+                    for name, body in parts:
+                        stream.hls.receive(name, lambda reserve: body)
+                state = stream.status()
+                self.assertIn("640 MiB", state["error"])
+                self.assertIsNone(state["latest"])
+                self.assertFalse(state["ready"])
+                with self.assertRaises(ValueError) as later:
+                    stream.upload(b"late")
+                self.assertEqual(str(later.exception), state["error"])
+
+    def test_affordable_first_target_is_reported_by_the_live_window(self):
+        self.stream.hls.receive("segment-000000.ts", lambda reserve: b"media")
+        self.stream.hls.receive("tab.m3u8", lambda reserve: b"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nsegment-000000.ts\n")
+        self.assertEqual(self.stream.status()["targetSeconds"], 5)

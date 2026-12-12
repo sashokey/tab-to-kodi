@@ -227,3 +227,9 @@ class LiveWindowTest(unittest.TestCase):
             self.publish(2)
         self.assertNotIsInstance(later.exception, HlsLimitExceeded)
         self.assertEqual(self.buffer.error, original_error)
+
+    def test_duration_error_reports_actual_and_fixed_target(self):
+        self.buffer = HlsBuffer(3, target_seconds=4)
+        self.publish(2)
+        with self.assertRaisesRegex(ValueError, "5.000 s.*4 s.*keyframe"):
+            self.publish(5)

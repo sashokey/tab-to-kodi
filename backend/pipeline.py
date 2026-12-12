@@ -28,7 +28,8 @@ class Stream:
         self._closed = False
         self.telemetry = Telemetry()
         self.last_upload = time.monotonic()
-        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds)
+        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds,
+                             check_target=settings.budget.check_target if settings.budget else None)
         self.encoder = FFmpegProcess(ffmpeg, settings, port, self.playlist_path)
 
     @property
