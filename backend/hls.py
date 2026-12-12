@@ -86,7 +86,7 @@ def live_window(previous, incoming, target):
         if number >= first:
             continue
         if number != first - 1:
-            raise ValueError("Missing segment in the live HLS window.")
+            return None
         prefix.append(item)
         first = number
         remaining -= microseconds(item.seconds)
@@ -110,19 +110,69 @@ def render_playlist(body, target, prefix):
     return playlist
 
 
+class LivePlaylist:
+    def __init__(self, target_seconds, pending_limit):
+        self._target_seconds = target_seconds
+        self._pending_limit = pending_limit
+        self._pending = {}
+        self.window = ()
+        self.body = None
+
+    def stage(self, body, entries):
+        last = segment_number(entries[-1][0])
+        if self.window and last <= segment_number(self.window[-1].name):
+            return
+        self._pending[last] = (body, entries)
+        if len(self._pending) > self._pending_limit:
+            del self._pending[min(self._pending)]
+
+    def publish(self, resolve_segments):
+        window = self.window
+        target = self._target_seconds
+        latest = None
+        for last in sorted(self._pending):
+            body, entries = self._pending[last]
+            incoming = resolve_segments(entries)
+            if incoming is None:
+                continue
+            declared = TARGET_TAG.search(body)
+            if declared:
+                if not window:
+                    target = max(1, target, int(declared[1]))
+                if any(microseconds(item.seconds) >= (target + 0.5) * MICROSECONDS_PER_SECOND for item in incoming):
+                    raise HlsDurationExceeded()
+                extended = live_window(window, incoming, target)
+                if extended is None:
+                    continue
+                body = render_playlist(body, target, extended[:-len(incoming)])
+                incoming = extended
+            window = incoming
+            latest = last, body
+        if latest is None:
+            return False
+        last, self.body = latest
+        self._target_seconds = target
+        self.window = window
+        self._pending = {number: entry for number, entry in self._pending.items() if number > last}
+        return True
+
+    def clear(self):
+        self._pending.clear()
+        self.window = ()
+        self.body = None
+
+
 class HlsBuffer:
     def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0, on_publish=None):
         self._playlist_size = playlist_size
-        self._target_seconds = target_seconds
+        self._pending_limit = 2 * playlist_size
         self._on_publish = on_publish
         self._max_media_bytes = max_media_bytes
         self._lock = threading.Lock()
         self._upload_lock = threading.Lock()
         self._segments = {}
         self._media_bytes = 0
-        self._playlist = None
-        self._pending = None
-        self._window = ()
+        self._playlist = LivePlaylist(target_seconds, self._pending_limit)
         self._failure = None
         self._closed = False
 
@@ -143,7 +193,7 @@ class HlsBuffer:
                     with self._lock:
                         self._expire_media()
                         pending = sum(not media.retain_seconds for media in self._segments.values())
-                        if name not in self._segments and pending >= 2 * self._playlist_size:
+                        if name not in self._segments and pending >= self._pending_limit:
                             raise HlsLimitExceeded()
                 body = read_body(lambda size: self._reserve_upload(name, size))
                 if not body:
@@ -180,23 +230,20 @@ class HlsBuffer:
             if self._closed:
                 raise FileNotFoundError(name)
             if entries is not None:
-                self._stage_playlist(body, entries)
+                self._playlist.stage(body, entries)
             else:
                 self._store_segment(name, body)
-            published = self._publish_if_ready()
-        if published is not None and self._on_publish is not None:
+            previous = self._playlist.window
+            if not self._playlist.publish(self._resolve_segments):
+                return
+            self._retain_window(previous, self._playlist.window)
+            published = self._playlist.window[-1]
+        if self._on_publish is not None:
             self._on_publish(published, self)
 
-    def _stage_playlist(self, body, entries):
-        last_number = segment_number(entries[-1][0])
-        if self._window and last_number < segment_number(self._window[-1].name):
-            return
-        if self._pending and last_number < segment_number(self._pending[1][-1][0]):
-            return
-        self._pending = (body, entries)
-
     def _store_segment(self, name, body):
-        if self._window and segment_number(name) < segment_number(self._window[0].name):
+        window = self._playlist.window
+        if window and segment_number(name) < segment_number(window[0].name):
             return
         existing = self._segments.get(name)
         if existing is None:
@@ -205,26 +252,17 @@ class HlsBuffer:
         elif body != existing.data:
             raise ValueError("Conflicting HLS segment upload.")
 
-    def _publish_if_ready(self):
-        if self._pending is None:
-            return
-        playlist, entries = self._pending
-        if not all(name in self._segments for name, _ in entries):
-            return
-        window = tuple(Segment(name, seconds, len(self._segments[name].data)) for name, seconds in entries)
-        declared = TARGET_TAG.search(playlist)
-        if declared:
-            if self._playlist is None:
-                self._target_seconds = max(1, self._target_seconds, int(declared[1]))
-            if any(microseconds(item.seconds) >= (self._target_seconds + 0.5) * MICROSECONDS_PER_SECOND
-                   for item in window):
-                raise HlsDurationExceeded()
-            window = live_window(self._window, window, self._target_seconds)
-            playlist = render_playlist(playlist, self._target_seconds, window[:-len(entries)])
+    def _resolve_segments(self, entries):
+        try:
+            return tuple(Segment(name, seconds, len(self._segments[name].data)) for name, seconds in entries)
+        except KeyError:
+            return None
+
+    def _retain_window(self, previous, window):
         duration = window_seconds(window)
         current = {segment.name for segment in window}
         now = time.monotonic()
-        for segment in self._window:
+        for segment in previous:
             if segment.name not in current:
                 media = self._segments[segment.name]
                 media.expires_at = now + media.retain_seconds
@@ -232,14 +270,10 @@ class HlsBuffer:
             media = self._segments[segment.name]
             media.retain_seconds = max(media.retain_seconds, duration + segment.seconds)
             media.expires_at = 0
-        self._window = window
-        self._playlist = playlist
-        self._pending = None
         first = segment_number(window[0].name)
         for name, media in tuple(self._segments.items()):
             if not media.retain_seconds and segment_number(name) < first:
                 self._evict(name)
-        return window[-1]
 
     def _evict(self, name):
         media = self._segments.pop(name)
@@ -261,7 +295,7 @@ class HlsBuffer:
             if media is not None and media.expires_at and media.expires_at <= time.monotonic():
                 self._evict(name)
                 raise FileNotFoundError(name)
-            body = self._playlist if name == PLAYLIST_NAME else None
+            body = self._playlist.body if name == PLAYLIST_NAME else None
             if media is not None:
                 body = media.data
                 media.readers += 1
@@ -274,13 +308,11 @@ class HlsBuffer:
 
     def window(self):
         with self._lock:
-            return self._window
+            return self._playlist.window
 
     def close(self):
         with self._lock:
             self._closed = True
             for name in tuple(self._segments):
                 self._evict(name)
-            self._playlist = None
-            self._pending = None
-            self._window = ()
+            self._playlist.clear()

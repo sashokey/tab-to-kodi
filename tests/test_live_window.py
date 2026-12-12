@@ -19,14 +19,20 @@ class LiveWindowTest(unittest.TestCase):
     def publish(self, seconds):
         index = len(self.durations)
         self.durations.append(seconds)
-        first = max(0, index - 2)
-        target = int(max(self.durations[first:]) + 0.5)
         self.upload(f"segment-{index:06d}.ts", b"video")
+        self.send_playlist(index)
+        return self.read_playlist()
+
+    def send_playlist(self, index):
+        first = max(0, index - 2)
+        target = int(max(self.durations[first:index + 1]) + 0.5)
         lines = ["#EXTM3U", "#EXT-X-VERSION:6", f"#EXT-X-TARGETDURATION:{target}",
                  f"#EXT-X-MEDIA-SEQUENCE:{first}", "#EXT-X-INDEPENDENT-SEGMENTS"]
         for n in range(first, index + 1):
             lines.extend((f"#EXTINF:{self.durations[n]:.6f},", f"segment-{n:06d}.ts"))
         self.upload(PLAYLIST_NAME, ("\n".join(lines) + "\n").encode())
+
+    def read_playlist(self):
         with self.buffer.read(PLAYLIST_NAME) as media:
             return media.decode()
 
@@ -93,6 +99,34 @@ class LiveWindowTest(unittest.TestCase):
         for fps in (0, True, 61, "24"):
             with self.subTest(fps=fps), self.assertRaisesRegex(ValueError, "fps"):
                 HlsSettings.from_request({"fps": fps})
+
+    def test_late_segment_restores_a_short_window_after_several_updates(self):
+        for _ in range(3):
+            before = self.publish(1.5)
+        self.durations.extend([1.5] * 4)
+        self.send_playlist(3)
+        for index in (4, 5, 6):
+            self.upload(f"segment-{index:06d}.ts", b"video")
+            self.send_playlist(index)
+        self.assertEqual(self.read_playlist(), before)
+        self.upload("segment-000003.ts", b"video")
+        self.check_window(self.read_playlist(), 3, (1.5,) * 4)
+        for _ in range(4):
+            latest = self.publish(1.5)
+        self.check_window(latest, 7, (1.5,) * 4)
+        self.assertIsNone(self.buffer.error)
+
+    def test_late_playlist_can_supply_a_missing_prefix_without_rolling_back(self):
+        for _ in range(3):
+            before = self.publish(1.5)
+        self.durations.extend([1.5] * 4)
+        for index in range(3, 7):
+            self.upload(f"segment-{index:06d}.ts", b"video")
+        self.send_playlist(6)
+        self.assertEqual(self.read_playlist(), before)
+        for index in (3, 4, 5):
+            self.send_playlist(index)
+            self.check_window(self.read_playlist(), 3, (1.5,) * 4)
 
     def test_target_stays_fixed_after_long_segment_leaves(self):
         for seconds in (4, 2, 2, 2, 2, 2, 2):
