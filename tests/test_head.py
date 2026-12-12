@@ -139,6 +139,19 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(self.request(server, "GET")[1]["preferences"], {"kodi-host": "192.168.0.7"})
 
 
+class CaptureDisplayTest(unittest.TestCase):
+    def test_display_limits_apply_without_an_http_request(self):
+        import capture_limits
+
+        mode = {"width": 1920, "height": 1080, "fps": 59.94006}
+        self.assertEqual(capture_limits.capture_display_mode(mode), mode)
+        rounded = capture_limits.capture_display_mode({**mode, "fps": 60.0001})
+        self.assertEqual(rounded, {**mode, "fps": 60})
+        for field, value in (("fps", 60.0002), ("height", 1081), ("width", 319)):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "outside"):
+                capture_limits.capture_display_mode({**mode, field: value})
+
+
 class KodiDisplayTest(unittest.TestCase):
     def request(self, mode, origin="http://localhost:8090", host="192.168.0.42"):
         server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)

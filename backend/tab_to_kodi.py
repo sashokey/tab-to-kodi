@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 
-from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, capture_number, valid_number
+from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, capture_display_mode, capture_number, valid_number
 from display import display_scale_at
 from http_transport import HttpHandler, RequestError
 from media_http import HlsUpload, MAX_CHUNK_BYTES, receive_chunk, send_hls
@@ -20,7 +20,6 @@ from sessions import Busy, Ended, Sessions
 
 ROOT = Path(__file__).resolve().parent
 IDLE_TIMEOUT_SECONDS = 30
-FPS_ROUNDING_TOLERANCE = 0.0001
 SESSION_ROUTE = re.compile(r"/api/session/([0-9a-f]{32})(?:/(data|play|stop|kodi))?")
 HLS_ROUTE = re.compile(r"/hls/([0-9a-f]{32})/([^/]+)")
 STATIC = {
@@ -234,18 +233,11 @@ class Handler(HttpHandler):
             raise RequestError(502, f"Kodi did not answer at {kodi.host}:{kodi.port}.") from error
         except ValueError as error:
             raise RequestError(502, str(error)) from error
-        width, height, fps = mode["width"], mode["height"], mode["fps"]
-        maximum_fps = NUMBER_RULES["fps"]["max"]
-        if maximum_fps < fps <= maximum_fps + FPS_ROUNDING_TOLERANCE:
-            fps = maximum_fps
-        supported = (
-            valid_number("max-width", width)
-            and valid_number("max-height", height)
-            and valid_number("fps", fps)
-        )
-        if not supported:
-            raise RequestError(422, f"Kodi's display mode {width} × {height} at {fps:g} Hz is outside the capture limits.")
-        self.json_reply(200, {"width": width, "height": height, "fps": fps})
+        try:
+            display = capture_display_mode(mode)
+        except ValueError as error:
+            raise RequestError(422, str(error)) from error
+        self.json_reply(200, display)
 
     def require_local_page(self):
         host = self.headers.get("Host", "")
