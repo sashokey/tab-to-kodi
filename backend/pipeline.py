@@ -35,11 +35,19 @@ class Stream:
     def playlist_path(self):
         return f"/hls/{self.id}/{PLAYLIST_NAME}"
 
+    def _require_ready(self):
+        if self._closed:
+            raise Ended
+        error = self.process_error()
+        if error:
+            raise StreamFailed(error)
+        if not self.has_start_buffer():
+            raise Buffering("Waiting for enough HLS video to start.")
+
     @contextmanager
-    def _active_playback(self):
+    def _guard_open(self):
         with self._play_lock:
-            if self._closed:
-                raise Ended
+            self._require_ready()
             yield
 
     def playback(self):
@@ -49,13 +57,9 @@ class Stream:
             return None
 
     def play(self):
-        with self._active_playback():
-            error = self.process_error()
-            if error:
-                raise StreamFailed(error)
-            if not self.has_start_buffer():
-                raise Buffering("Waiting for enough HLS video to start.")
-        self.kodi.play(self._port, self.playlist_path, self._active_playback)
+        with self._play_lock:
+            self._require_ready()
+        self.kodi.play(self._port, self.playlist_path, self._guard_open)
 
     def check_upload(self):
         if self._closed:

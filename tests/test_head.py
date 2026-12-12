@@ -511,6 +511,34 @@ class HlsUploadTest(unittest.TestCase):
             self.assertEqual(post("/play"), 404)
             tcp.sendall.assert_not_called()
 
+    @patch("time.monotonic")
+    def test_stale_or_failed_stream_cannot_send_open_after_connecting(self, clock):
+        self.process.poll.return_value = None
+        clock.return_value = 0
+        for index in range(1, 4):
+            self.put(f"segment-{index:06d}.ts", b"media")
+        self.put("tab.m3u8", self.playlist(1, 3))
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\n"
+        for reason, expected in (("stale", 409), ("encoder", 503)):
+            with self.subTest(reason=reason), patch("socket.create_connection") as connect:
+                clock.return_value = 5.999
+                tcp = connect.return_value.__enter__.return_value
+                tcp.getsockname.return_value = ("127.0.0.1", 9000)
+                tcp.recv.return_value = b'{"id":1,"result":"OK"}'
+
+                def connected(*args, **kwargs):
+                    if reason == "stale":
+                        clock.return_value = 6.001
+                    else:
+                        self.process.poll.return_value = 1
+                    return connect.return_value
+
+                connect.side_effect = connected
+                request = MemoryConnection("/api/session/" + self.stream.id + "/play", "POST", headers)
+                Handler(request, ("127.0.0.1", 0), self.server)
+                self.assertEqual(int(request.output.split()[1]), expected)
+                tcp.sendall.assert_not_called()
+
     def test_accepted_open_has_no_speculative_playback_payload(self):
         self.process.poll.return_value = None
         for index in range(1, 3):

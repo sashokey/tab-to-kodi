@@ -41,6 +41,8 @@ class PublishedWindow:
         return window_seconds(self.segments)
 
     def ready(self, startup_seconds):
+        if self.target_seconds and self.age_seconds > 1.5 * self.target_seconds:
+            return False
         return microseconds(self.seconds) >= microseconds(startup_seconds)
 
 

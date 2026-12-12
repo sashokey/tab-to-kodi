@@ -6,7 +6,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from kodi import Kodi
-from pipeline import HlsSettings, Stream
+from pipeline import Buffering, HlsSettings, Stream
 
 
 class StreamStatusTest(unittest.TestCase):
@@ -23,6 +23,22 @@ class StreamStatusTest(unittest.TestCase):
         for number in range(last + 1):
             lines.extend(["#EXTINF:2,", f"segment-{number:06d}.ts"])
         self.stream.hls.receive("tab.m3u8", lambda reserve: "\n".join(lines).encode())
+
+    @patch("time.monotonic")
+    def test_only_a_new_publication_refreshes_playback_readiness(self, clock):
+        clock.return_value = 0
+        self.assertIsNone(self.stream.status()["latest"])
+        self.publish(2)
+        clock.return_value = 6
+        self.publish(2)
+        self.assertTrue(self.stream.status()["ready"])
+        clock.return_value = 6.001
+        self.assertFalse(self.stream.status()["ready"])
+        with self.assertRaises(Buffering):
+            self.stream.play()
+        self.publish(3)
+        self.assertTrue(self.stream.has_start_buffer())
+        self.assertEqual(self.stream.status()["latest"]["ageSeconds"], 0)
 
     @patch("time.monotonic")
     def test_status_tracks_complete_media_without_an_analyzer(self, clock):
