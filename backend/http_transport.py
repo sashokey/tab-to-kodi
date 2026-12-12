@@ -12,6 +12,18 @@ class RequestError(Exception):
         self.status = status
 
 
+def content_length(headers):
+    lengths = headers.get_all("Content-Length", [])
+    if "Transfer-Encoding" in headers or len(lengths) > 1:
+        raise ValueError("Expected a single content length.")
+    if not lengths:
+        return None
+    value = lengths[0].strip(" \t")
+    if len(value) > 20 or not value.isascii() or not value.isdecimal():
+        raise ValueError("Invalid content length.")
+    return int(value)
+
+
 class HttpHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -27,12 +39,15 @@ class HttpHandler(BaseHTTPRequestHandler):
 
     def read_settings(self, max_size=4096):
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if size == 0:
+            size = content_length(self.headers)
+            if not size:
                 return {}
-            if not 0 < size <= max_size:
+            if size > max_size:
                 raise ValueError("Invalid settings size.")
-            settings = json.loads(self.rfile.read(size))
+            data = self.rfile.read(size)
+            if len(data) != size:
+                raise ValueError("Incomplete settings.")
+            settings = json.loads(data)
             if not isinstance(settings, dict):
                 raise ValueError("Invalid settings object.")
             return settings

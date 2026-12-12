@@ -66,6 +66,16 @@ class PreferencesTest(unittest.TestCase):
         head, body = bytes(connection.output).split(b"\r\n\r\n", 1)
         return int(head.split()[1]), json.loads(body) if body else None
 
+    def test_incomplete_json_does_not_replace_saved_settings(self):
+        server = self.server()
+        self.assertEqual(self.request(server, "POST", {"fps": 25})[0], 204)
+        body = json.dumps({"editor": "a" * 36, "revision": 2, "preferences": {"fps": 30}}).encode()
+        headers = f"Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: {len(body) + 1}\r\n"
+        request = MemoryConnection("/api/settings", "POST", headers, body)
+        Handler(request, ("127.0.0.1", 0), server)
+        self.assertEqual(int(request.output.split()[1]), 400)
+        self.assertEqual(self.request(server, "GET")[1]["preferences"], {"fps": 25})
+
     def test_out_of_order_edits_keep_the_latest_value_of_each_field(self):
         server = self.server()
         self.assertEqual(self.request(server, "POST", {"fps": 30}, revision=2)[0], 204)
@@ -246,6 +256,19 @@ class SessionDeliveryTest(unittest.TestCase):
         connection = MemoryConnection(path, "POST", headers, b"{}", on_body)
         Handler(connection, ("127.0.0.1", 0), self.server)
         return int(connection.output.split()[1])
+
+    @patch("subprocess.Popen")
+    def test_incomplete_and_ambiguous_requests_cannot_start_a_session(self, launch):
+        for framing in ("Content-Length: 3", "Content-Length: 2\r\nContent-Length: 2",
+                        "Transfer-Encoding: chunked", "Content-Length: 2\r\nTransfer-Encoding: chunked"):
+            with self.subTest(framing=framing):
+                headers = f"Host: localhost:8090\r\nOrigin: http://localhost:8090\r\n{framing}\r\n"
+                request = MemoryConnection("/api/session", "POST", headers, b"{}")
+                Handler(request, ("127.0.0.1", 0), self.server)
+                self.assertEqual(int(request.output.split()[1]), 400)
+                self.assertIn(b"Connection: close", request.output)
+        self.assertEqual(launch.call_count, 0)
+        self.assertEqual(self.post("/api/session/check"), 204)
 
     @patch("subprocess.Popen")
     def test_lost_reply_releases_new_stream_for_immediate_retry(self, launch):
