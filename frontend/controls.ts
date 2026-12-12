@@ -14,13 +14,13 @@ const STAT_IDS = [
 type FieldId = typeof FIELD_IDS[number]
 
 type StatId = typeof STAT_IDS[number] | "destination" | "target" | "server-info"
-type Controls = Record<FieldId, HTMLInputElement> & Record<StatId | "status" | "settings-error", HTMLElement>
+type Controls = Record<FieldId, HTMLInputElement> & Record<StatId | "status" | "settings-error" | "capture-plan", HTMLElement>
   & Record<"source-existing" | "source-new" | "window-url", HTMLInputElement>
   & Record<"start" | "stop" | "play" | "open-window" | "retry-kodi-display", HTMLButtonElement>
   & Record<"capture-settings" | "advanced-settings" | "source-settings", HTMLFieldSetElement>
   & Record<"window-fields" | "kodi-display-fields" | "kodi-display-mode", HTMLElement>
 
-const controlIds = ["start", "stop", "play", "status", "settings-error", "destination", "target", "capture-settings",
+const controlIds = ["start", "stop", "play", "status", "settings-error", "capture-plan", "destination", "target", "capture-settings",
   "advanced-settings", "server-info", "source-settings", "source-existing", "source-new",
   "window-fields", "window-url", "open-window", "retry-kodi-display", "kodi-display-fields", "kodi-display-mode",
   ...FIELD_IDS, ...STAT_IDS]

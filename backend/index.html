@@ -51,6 +51,7 @@
     button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
     #status { color: var(--text); font-weight: 600; min-height: 1.5em; overflow-wrap: anywhere; }
     #status[data-tone="error"] { border-inline-start: 2px solid var(--accent); padding-inline-start: 10px; }
+    #capture-plan { white-space: pre-line; font-variant-numeric: tabular-nums; }
     .numbers, .columns { display: grid; gap: 16px; }
     .numbers { grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); margin: 0; border-top: 1px solid var(--line); padding-top: 16px; }
     .numbers dd { font-size: 1.35rem; font-weight: 650; }
@@ -103,6 +104,7 @@
         <button id="play" type="button" disabled>Play on Kodi</button>
       </div>
       <p id="status" role="status">Connecting to the local server…</p>
+      <p id="capture-plan" role="status" hidden></p>
       <p class="hint" id="settings-error" role="status" hidden></p>
       <dl class="numbers">
         <div><dt>Kodi</dt><dd id="destination">—</dd></div>

@@ -32,6 +32,7 @@ function connect(config: ServerSettings) {
   }
 
   function settingsChanged() {
+    Dashboard.showPlan()
     showStat("destination", destinationKey(kodiDestination()))
     showStat("target", unit(number("video-mbps"), "Mbps"))
     enableControls()

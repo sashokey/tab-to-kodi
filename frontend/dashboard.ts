@@ -4,6 +4,27 @@ namespace Dashboard {
   const join = (...values: (Stat | false)[]) => values.filter(value => value != null && value !== "" && value !== false && value !== "—").join(" · ") || undefined
   const mb = (bytes?: number | null) => bytes == null ? undefined : (bytes / 1_000_000).toFixed(2) + " MB"
 
+  const mib = (bytes: number) => (bytes / 1048576).toFixed(2) + " MiB"
+
+  export function showPlan(plan?: CapturePlan) {
+    const hint = controls["capture-plan"]
+    hint.hidden = !plan
+    hint.textContent = ""
+    if (!plan) return
+    const { hls } = plan
+    const lines = [
+      join("HLS " + hls.requestedSeconds + " s requested", hls.targetSeconds + " s initial target",
+        mib(hls.nominalBytes) + " nominal", mib(hls.maximumBytes) + " with reserve"),
+    ]
+    if (plan.queueWarning) lines.push("Queue margin is only " + plan.freeBytes.toLocaleString("en-US") + " B.")
+    if (plan.frameRisk) {
+      lines.push("One extra frame could increase the fragment from " + plan.fragmentBytes.toLocaleString("en-US") +
+        " B to " + plan.lateFrameBytes.toLocaleString("en-US") + " B and overflow the queue.")
+    }
+    if (plan.suggestedKeyframeMs) lines.push("Try a keyframe interval of " + plan.suggestedKeyframeMs + " ms.")
+    hint.textContent = lines.join("\n")
+  }
+
   export function reset() {
     for (const id of STAT_IDS) showStat(id)
   }

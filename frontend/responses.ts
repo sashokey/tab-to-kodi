@@ -44,6 +44,17 @@ namespace Responses {
     return record(data) && positive(data.scale)
   }
 
+  export function plan(data: unknown): data is CapturePlan {
+    if (!record(data) || !record(data.hls)) return false
+    const hls = data.hls
+    return positive(hls.requestedSeconds) && integer(hls.targetSeconds) &&
+      integer(hls.nominalBytes) && integer(hls.maximumBytes) && hls.nominalBytes <= hls.maximumBytes &&
+      integer(data.fragmentBytes) && integer(data.lateFrameBytes) && data.fragmentBytes <= data.lateFrameBytes &&
+      (data.freeBytes === 0 || integer(data.freeBytes)) &&
+      typeof data.queueWarning === "boolean" && typeof data.frameRisk === "boolean" &&
+      (data.suggestedKeyframeMs === null || integer(data.suggestedKeyframeMs))
+  }
+
   function publishedSegment(data: unknown) {
     return data == null || (record(data) && typeof data.segment === "string" &&
       /^segment-[0-9]{6,19}\.ts$/.test(data.segment) && positive(data.sampleSeconds) &&

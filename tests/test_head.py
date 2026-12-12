@@ -654,6 +654,18 @@ def preflight(body):
 
 
 class WindowTimingTest(unittest.TestCase):
+    def estimate(self, options):
+        response = json.loads(preflight(json.dumps({**options, "estimate": True}).encode()))
+        self.assertEqual(response["status"], 200, response)
+        return json.loads(response["body"])
+
+    def test_preflight_separates_nominal_hls_from_reserve_without_allocating_a_stream(self):
+        with patch("subprocess.Popen") as launch:
+            plan = self.estimate({"audioBitsPerSecond": 192000, "playlistSize": 3, "startBufferSeconds": 5})
+            launch.assert_not_called()
+        self.assertEqual(plan["hls"], {"requestedSeconds": 1.8, "targetSeconds": 4,
+                                       "nominalBytes": 71176800, "maximumBytes": 101263756})
+
     def test_over_budget_explains_the_largest_admissible_rate(self):
         options = {"segmentSeconds": 3, "keyframeMs": 3000, "playlistSize": 4}
         for rate in (89000000, 87500000):
@@ -661,19 +673,40 @@ class WindowTimingTest(unittest.TestCase):
             self.assertEqual(rejected["status"], 400)
             self.assertIn("87.4 Mbps", rejected["body"])
             self.assertIn("640 MiB", rejected["body"])
-        accepted = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 87400000}).encode()))
-        self.assertEqual(accepted["status"], 204)
+        self.estimate({**options, "videoBitsPerSecond": 87400000})
 
     def test_rate_advice_also_fits_the_fragment_limit(self):
         options = {"segmentSeconds": 2, "keyframeMs": 6000, "playlistSize": 3}
         denied = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 100000000}).encode()))
         self.assertEqual(denied["status"], 400)
         self.assertIn("44.7 Mbps", denied["body"])
-        accepted = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 44700000}).encode()))
-        self.assertEqual(accepted["status"], 204)
+        self.estimate({**options, "videoBitsPerSecond": 44700000})
         higher = json.loads(preflight(json.dumps({**options, "videoBitsPerSecond": 44800000}).encode()))
         self.assertEqual(higher["status"], 400)
         self.assertIn("queue", higher["body"])
+
+    def test_queue_and_frame_warnings_are_independent_and_nonblocking(self):
+        options = {"segmentSeconds": 1.5, "keyframeMs": 3000, "playlistSize": 4}
+        for rate, fps, low, late in [(88800000, 60, True, False), (88000000, 10, False, True),
+                                     (89400000, 60, True, True), (20000000, 60, False, False)]:
+            with self.subTest(rate=rate, fps=fps):
+                plan = self.estimate({**options, "videoBitsPerSecond": rate, "fps": fps})
+                self.assertEqual((plan["queueWarning"], plan["frameRisk"]), (low, late))
+
+    def test_queue_suggestion_fits_both_nominal_and_delayed_frames(self):
+        options = {"segmentSeconds": 1.5, "keyframeMs": 3000, "playlistSize": 4, "videoBitsPerSecond": 89400000}
+        plan = self.estimate(options)
+        self.assertEqual(plan["fragmentBytes"], 33525000)
+        self.assertEqual(plan["lateFrameBytes"], 33711250)
+        self.assertEqual(plan["freeBytes"], 29432)
+        self.assertEqual(plan["suggestedKeyframeMs"], 2900)
+        corrected = self.estimate({**options, "keyframeMs": plan["suggestedKeyframeMs"]})
+        self.assertFalse(corrected["queueWarning"] or corrected["frameRisk"])
+        self.assertIsNone(corrected["suggestedKeyframeMs"])
+        for extra in ({"audioBitsPerSecond": 192000}, {"fps": 59.94}):
+            denied = json.loads(preflight(json.dumps({**options, **extra, "estimate": True}).encode()))
+            self.assertEqual(denied["status"], 400)
+            self.assertIn("queue", denied["body"])
 
     def test_invalid_utf8_is_a_client_error(self):
         response = json.loads(preflight(b"\xff"))

@@ -31,6 +31,15 @@ type StreamOptions = {
   chunkMs: number
   server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number; fps: number }
 }
+type CapturePlan = {
+  hls: { requestedSeconds: number; targetSeconds: number; nominalBytes: number; maximumBytes: number }
+  fragmentBytes: number
+  freeBytes: number
+  lateFrameBytes: number
+  queueWarning: boolean
+  frameRisk: boolean
+  suggestedKeyframeMs: number | null
+}
 type CaptureStats = Readonly<{
   video?: MediaTrackSettings
   audio?: MediaTrackSettings & { suppressLocalAudioPlayback?: boolean }

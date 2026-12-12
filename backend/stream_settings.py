@@ -3,7 +3,7 @@ from fractions import Fraction
 from math import ceil, floor
 from typing import Optional
 
-from capture_limits import MAX_QUEUE_BYTES, bit_rate, capture_number
+from capture_limits import MAX_QUEUE_BYTES, NUMBER_RULES, bit_rate, capture_number
 from hls import MAX_MEDIA_BYTES, MIN_LIVE_TARGETS, microseconds
 
 
@@ -13,6 +13,7 @@ MS_PER_SECOND = 1000
 BITS_PER_BYTE = 8
 MIB = 1024 * 1024
 MBPS = 1_000_000
+QUEUE_WARNING_BYTES = MAX_QUEUE_BYTES // 100
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,39 @@ class CaptureBudget:
         self.check_target(self.target_seconds)
         if self.fragment_bytes(self.aligned_ms(self.keyframe_ms)) > MAX_QUEUE_BYTES:
             raise ValueError("The estimated MP4 fragment exceeds the upload queue. Reduce the bitrate or keyframe interval.")
+
+    def shorter_interval(self):
+        rule = NUMBER_RULES["keyframe-ms"]
+        for interval in range(self.keyframe_ms - rule["step"], rule["min"] - 1, -rule["step"]):
+            nominal = self.aligned_ms(interval)
+            if (self.fragment_bytes(nominal) < MAX_QUEUE_BYTES - QUEUE_WARNING_BYTES
+                    and self.fragment_bytes(nominal + self.frame_ms) <= MAX_QUEUE_BYTES):
+                return interval
+        return None
+
+    def estimate(self):
+        target = self.target_seconds
+        window = max(self.count * self.requested_ms, MIN_LIVE_TARGETS * target * MS_PER_SECOND)
+        nominal = 2 * (window + self.requested_ms)
+        fragment = self.fragment_bytes(self.aligned_ms(self.keyframe_ms))
+        late = self.fragment_bytes(self.cut_delay_ms)
+        free = MAX_QUEUE_BYTES - fragment
+        low = free <= QUEUE_WARNING_BYTES
+        risk = late > MAX_QUEUE_BYTES
+        return {
+            "hls": {
+                "requestedSeconds": self.requested_ms / MS_PER_SECOND,
+                "targetSeconds": target,
+                "nominalBytes": self.hls_bytes(nominal),
+                "maximumBytes": self.hls_bytes(self.reserved_ms(target)),
+            },
+            "fragmentBytes": fragment,
+            "freeBytes": free,
+            "lateFrameBytes": late,
+            "queueWarning": low,
+            "frameRisk": risk,
+            "suggestedKeyframeMs": self.shorter_interval() if low or risk else None,
+        }
 
 
 @dataclass(frozen=True)

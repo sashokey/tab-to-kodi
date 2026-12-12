@@ -1,5 +1,6 @@
 type CaptureView = PlaybackView & {
   openSettings(): void
+  showPlan(plan?: CapturePlan): void
   reset(): void
   uploadFailure(count: number): void
   updateCaptureStats(stats: CaptureStats): void
@@ -28,11 +29,13 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
     state = starting
     view.changed()
     try {
+      const request = JSON.stringify({ ...options.server, estimate: true })
       const mimeType = TabVideo.recorderFormat()
       const windowFrameSizes = captureWindow && TabVideo.allowedWindowFrameSizes(captureWindow.size, mimeType)
-      const request = JSON.stringify(options.server)
-      await Server.request("/api/session/check", "POST", request)
+      view.showPlan()
+      const plan = await Server.readJson("/api/session/check", Responses.plan, "POST", request)
       if (state !== starting) return
+      view.showPlan(plan)
       if (navigator.userActivation?.isActive === false) {
         view.show("Settings checked. Click Start to choose a tab.")
         return

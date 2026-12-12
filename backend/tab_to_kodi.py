@@ -186,9 +186,13 @@ class Handler(HttpHandler):
             self.reply(204)
             return
         if self.path == "/api/session/check":
-            self.server.stream_options(self.read_settings())
+            options = self.read_settings()
+            settings, _ = self.server.stream_options(options)
             self.server.sessions.check_available()
-            self.reply(204)
+            if options.get("estimate") is True:
+                self.json_reply(200, settings.budget.estimate())
+            else:
+                self.reply(204)
             return
         if self.path == "/api/session":
             options = self.read_settings()

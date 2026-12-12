@@ -83,6 +83,7 @@ const capturePath = "/api/session/" + captureId
 function page({ sessionId = captureId, overrideStatus = {} as Record<string, unknown>, maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   overrideSettings = {} as Record<string, unknown>, upload = async () => {},
+  checkSettings = preflight,
   stopFailure = "", firstPlayStatus = 502, retryFailure = false, playDelay = Promise.resolve(),
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
@@ -202,7 +203,7 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
         const mode = await readDisplay(JSON.parse(String(options.body)))
         return mode ? ok(mode) : new Response(JSON.stringify({ error: "Kodi did not answer." }), { status: 502 })
       }
-      case "/api/session/check": return preflight(String(options.body))
+      case "/api/session/check": return checkSettings(String(options.body))
       case "/api/session":
         await createSession()
         return ok({ id: sessionId })
@@ -1323,6 +1324,42 @@ test("Validate the exact session settings with the server before capture", async
   assert.ok(check && create)
   assert.equal(check.options.body, create.options.body)
   assert.ok(ui.requests.indexOf(check) < ui.requests.indexOf(create))
+})
+
+test("The capture plan shows the HLS reserve and clears stale estimates after an edit", async () => {
+  const ui = page({ preferences: { "playlist-size": 3, "start-buffer": 5 } })
+  await wait()
+  await ui.controls("start").click()
+  const plan = ui.controls("capture-plan")
+  assert.match(plan.textContent, /1\.8 s.*4 s.*67\.88 MiB.*96\.57 MiB/)
+  assert.equal(plan.hidden, false)
+  await ui.controls("stop").click()
+  await ui.controls("video-mbps").fire("input")
+  assert.equal(plan.hidden, true)
+  assert.equal(plan.textContent, "")
+})
+
+test("Small queue margins and one-frame overruns have independent nonblocking warnings", async () => {
+  for (const [rate, fps, margin, frame] of [[88.8, 60, true, false], [88, 10, false, true],
+    [89.4, 60, true, true], [20, 60, false, false]] as const) {
+    const ui = page({ preferences: { "send-audio": false, "video-mbps": rate, fps, "keyframe-ms": 3000,
+      "segment-seconds": 1.5, "playlist-size": 4 } })
+    await wait()
+    await ui.controls("start").click()
+    assert.equal(ui.recorderStarts.length, 1)
+    const plan = ui.controls("capture-plan").textContent
+    assert.equal(/queue margin/i.test(plan), margin)
+    assert.equal(/one extra frame/i.test(plan), frame)
+    if (margin && frame) assert.match(plan, /29,432 B.*33,711,250 B.*2900 ms/s)
+  }
+})
+
+test("An invalid budget response cannot reach the capture picker", async () => {
+  const ui = page({ checkSettings: () => new Response(JSON.stringify({ hls: { targetSeconds: -2 } })) })
+  await wait()
+  await ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /Invalid server response/)
 })
 
 test("A missing publication clears the segment and its age without losing counters", async () => {
