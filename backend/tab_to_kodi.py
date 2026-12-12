@@ -214,15 +214,16 @@ class Handler(HttpHandler):
         stream = self.server.sessions.get(stream_id)
         if action == "data":
             receive_chunk(stream, self.headers, self.rfile)
-        else:
-            try:
-                stream.play()
-            except Buffering as error:
-                raise RequestError(409, str(error)) from error
-            except StreamFailed as error:
-                raise RequestError(503, str(error)) from error
-            except RuntimeError as error:
-                raise RequestError(502, str(error)) from error
+            self.reply(204, body_consumed=True)
+            return
+        try:
+            stream.play()
+        except Buffering as error:
+            raise RequestError(409, str(error)) from error
+        except StreamFailed as error:
+            raise RequestError(503, str(error)) from error
+        except RuntimeError as error:
+            raise RequestError(502, str(error)) from error
         self.reply(204)
 
     def reply_kodi_display(self):

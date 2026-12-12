@@ -2,7 +2,7 @@ import re
 from io import BytesIO
 
 from hls import HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
-from http_transport import CONNECTION_ERRORS, RequestError
+from http_transport import CONNECTION_ERRORS, RequestError, content_length
 
 
 MAX_CHUNK_BYTES = 24 * 1024 * 1024
@@ -39,12 +39,12 @@ class HlsUpload:
         body = BytesIO()
         if not lengths and [value.lower() for value in encodings] == ["chunked"]:
             self._read_chunks(body, reserve)
-        elif not encodings and len(lengths) == 1 and re.fullmatch(r"[0-9]{1,20}", lengths[0]):
-            length = int(lengths[0])
+        else:
+            length = content_length(self.headers)
+            if length is None:
+                raise RequestError(400, "Invalid HLS upload framing.")
             reserve(length)
             self._copy(body, length)
-        else:
-            raise RequestError(400, "Invalid HLS upload framing.")
         return body.getvalue()
 
     def _read_chunks(self, body, reserve):
@@ -77,7 +77,7 @@ def send_hls(stream, filename, peer, method, reply):
     count_segment = method == "GET" and peer == stream.kodi.host and filename != PLAYLIST_NAME
     try:
         with stream.hls.read(filename) as body:
-            reply(200, body, media_type, keep_alive=True)
+            reply(200, body, media_type)
     except FileNotFoundError as error:
         if count_segment:
             stream.telemetry.record(missingSegments=1)
@@ -92,10 +92,13 @@ def send_hls(stream, filename, peer, method, reply):
 
 def receive_chunk(stream, headers, source):
     try:
-        size = int(headers["Content-Length"])
-    except (TypeError, ValueError) as error:
+        size = content_length(headers)
+    except ValueError as error:
         stream.telemetry.record(uploadErrors=1)
-        raise RequestError(411, "Invalid chunk size.") from error
+        raise RequestError(400, "Invalid chunk framing.") from error
+    if size is None:
+        stream.telemetry.record(uploadErrors=1)
+        raise RequestError(411, "Invalid chunk size.")
     if not 0 < size <= MAX_CHUNK_BYTES:
         stream.telemetry.record(uploadErrors=1)
         raise RequestError(413, "The capture chunk is too large or empty.")

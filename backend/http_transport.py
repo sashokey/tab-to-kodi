@@ -58,9 +58,12 @@ class HttpHandler(BaseHTTPRequestHandler):
     def json_reply(self, status, payload):
         self.reply(status, json.dumps(payload).encode(), "application/json")
 
-    def reply(self, status, body=b"", content_type=None, *, keep_alive=False):
-        if (not keep_alive or "Transfer-Encoding" in self.headers or
-                self.headers.get_all("Content-Length", ["0"]) != ["0"]):
+    def reply(self, status, body=b"", content_type=None, *, body_consumed=False):
+        bodyless_read = (
+            self.command in ("GET", "HEAD") and "Transfer-Encoding" not in self.headers
+            and self.headers.get_all("Content-Length", ["0"]) == ["0"]
+        )
+        if status >= 400 or not (bodyless_read or body_consumed):
             self.close_connection = True
         self.send_response(status)
         if self.close_connection:

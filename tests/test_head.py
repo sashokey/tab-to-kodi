@@ -314,6 +314,39 @@ class HlsUploadTest(unittest.TestCase):
             lines.extend(("#EXTINF:1.8,", f"segment-{number:06d}.ts"))
         return ("\n".join(lines) + "\n").encode()
 
+    def test_upload_and_status_requests_reuse_the_same_connection(self):
+        path = "/api/session/" + self.stream.id
+        headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 3\r\n"
+        status = f"GET {path} HTTP/1.1\r\nHost: localhost:8090\r\n\r\n"
+        final = f"POST {path}/data HTTP/1.1\r\n{headers}Connection: close\r\n\r\ndef"
+        request = MemoryConnection(path + "/data", "POST", headers, ("abc" + status + final).encode())
+        Handler(request, ("127.0.0.1", 0), self.server)
+        responses = bytes(request.output).split(b"HTTP/1.1 ")[1:]
+        self.assertEqual([int(reply[:3]) for reply in responses], [204, 200, 204])
+        self.assertEqual(json.loads(responses[1].split(b"\r\n\r\n")[1])["transfer"]["ingestedBytes"], 3)
+        self.assertEqual(self.stream.telemetry.transfer()["ingestedBytes"], 6)
+        self.assertEqual(request.output.count(b"Connection: close"), 1)
+
+    def test_invalid_upload_framing_is_rejected_before_stream_input(self):
+        path = "/api/session/" + self.stream.id + "/data"
+        for extra in ("Content-Length: 3", "Transfer-Encoding: chunked"):
+            with self.subTest(extra=extra):
+                headers = f"Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 3\r\n{extra}\r\n"
+                request = MemoryConnection(path, "POST", headers, b"abc")
+                Handler(request, ("127.0.0.1", 0), self.server)
+                self.assertEqual(int(request.output.split()[1]), 400)
+                self.assertIn(b"Connection: close", request.output)
+        self.assertEqual(self.stream.telemetry.transfer()["ingestedBytes"], 0)
+
+    def test_unread_status_body_still_closes_the_connection(self):
+        path = "/api/session/" + self.stream.id
+        body = f"GET {path} HTTP/1.1\r\nHost: localhost:8090\r\n\r\n".encode()
+        headers = f"Host: localhost:8090\r\nContent-Length: {len(body)}\r\n"
+        request = MemoryConnection(path, "GET", headers, body)
+        Handler(request, ("127.0.0.1", 0), self.server)
+        self.assertIn(b"Connection: close", request.output)
+        self.assertEqual(request.output.count(b"HTTP/1.1 200"), 1)
+
     def test_interrupted_uploads_are_counted_once_before_the_encoder(self):
         headers = "Host: localhost:8090\r\nOrigin: http://localhost:8090\r\nContent-Length: 4\r\n"
         for expected, error in enumerate((socket.timeout(), ConnectionResetError()), 1):
