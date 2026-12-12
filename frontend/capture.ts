@@ -2,8 +2,8 @@ type CaptureView = PlaybackView & {
   openSettings(): void
   reset(): void
   uploadFailure(count: number): void
-  updateCaptureStats(session: CaptureSession): void
-  updateStreamStats(status: StreamStatus, session: CaptureSession): void
+  updateCaptureStats(stats: CaptureStats): void
+  updateStreamStats(status: StreamStatus, uploadFailures: number): void
   release(): void
 }
 
@@ -103,9 +103,24 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
     if (videoTrack.readyState === "ended") throw new Error("Tab sharing ended.")
     watchWindowSize(active, videoTrack)
     recorder.start(options.chunkMs)
-    view.updateCaptureStats(active)
+    sampleCapture(active)
     active.timer = setInterval(() => refresh(active), 1000)
     view.show("Building the HLS buffer…")
+  }
+
+  function sampleCapture(active: CaptureSession) {
+    const { captured, recorder, options } = active
+    const video = captured.getVideoTracks()[0]?.getSettings()
+    if (video?.width && video.height) active.lastFrame = { width: video.width, height: video.height }
+    view.updateCaptureStats({
+      video,
+      audio: captured.getAudioTracks()[0]?.getSettings?.(),
+      requestedMute: options.capture.audio && options.capture.audio.suppressLocalAudioPlayback,
+      format: recorder.mimeType || active.mimeType,
+      videoBitsPerSecond: recorder.videoBitsPerSecond,
+      audioBitsPerSecond: recorder.audioBitsPerSecond,
+      queuedBytes: active.uploads.bytes,
+    })
   }
 
   function watchWindowSize(active: CaptureSession, track: MediaStreamTrack) {
@@ -145,8 +160,8 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
         await stopCapture(state.error, "error")
         return
       }
-      view.updateCaptureStats(active)
-      view.updateStreamStats(state, active)
+      sampleCapture(active)
+      view.updateStreamStats(state, active.uploads.failures)
       ready = state.ready
     } catch (error) {
       if (current() === active) await stopCapture(errorMessage(error), "error")
@@ -159,7 +174,7 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
   }
 
   function captureEndMessage(active: CaptureSession, reason: string): string {
-    const size = resolution(active.captured.getVideoTracks()[0]?.getSettings()) ?? active.lastVideoSize
+    const size = resolution(active.captured.getVideoTracks()[0]?.getSettings()) ?? resolution(active.lastFrame)
     return size ? reason + " Last measured: " + size + "." : reason
   }
 

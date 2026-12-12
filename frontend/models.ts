@@ -31,6 +31,15 @@ type StreamOptions = {
   chunkMs: number
   server: HlsSettings & KodiDestination & { videoBitsPerSecond: number; audioBitsPerSecond: number; keyframeMs: number; fps: number }
 }
+type CaptureStats = Readonly<{
+  video?: MediaTrackSettings
+  audio?: MediaTrackSettings & { suppressLocalAudioPlayback?: boolean }
+  requestedMute: boolean
+  format: string
+  videoBitsPerSecond: number
+  audioBitsPerSecond: number
+  queuedBytes: number
+}>
 type CaptureSession = {
   path: string
   captured: MediaStream
@@ -39,7 +48,7 @@ type CaptureSession = {
   options: StreamOptions
   mimeType: string
   windowFrameSizes?: WindowFrameSizes
-  lastVideoSize?: string
+  lastFrame?: FrameSize
   playback: KodiPlayback
   polling?: boolean
   timer?: number

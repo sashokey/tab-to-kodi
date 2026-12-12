@@ -87,7 +87,7 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
     ({ width: 1920, height: 1080, fps: 59.94006 }),
-  createSession = async () => {}, chooseTab = async () => {},
+  createSession = async () => {}, chooseTab = async () => {}, renderCaptureStats = true,
   preferences = {} as Record<string, unknown>,
   save = async (_changes: Record<string, unknown>) => true,
 } = {}) {
@@ -230,7 +230,7 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
       default: throw new Error("Unexpected request " + url)
     }
   }
-  vm.runInNewContext(fs.readFileSync(sourceFile, "utf8"), {
+  const context = vm.createContext({
     document: { getElementById: getElement, createElement: () => preview },
     URL,
     window: {
@@ -277,6 +277,8 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
     AbortSignal,
     Blob,
   })
+  vm.runInContext(fs.readFileSync(sourceFile, "utf8"), context)
+  if (!renderCaptureStats) vm.runInContext("Dashboard.updateCaptureStats = () => {}", context)
   return {
     controls: getElement, requests, captureOptions, recorderStarts, recorderOptions, openRequests, navigations,
     popupAddress, submitPopup: () => popupForm.dispatchEvent(new Event("submit", { cancelable: true })),
@@ -1213,6 +1215,17 @@ test("A stop request failure preserves the measurement that stopped capture", as
   ui.emit(new Blob(["resized"]))
   await wait()
   assert.match(ui.controls("status").textContent, /Last measured: 1600 × 900.*server could not release/)
+})
+
+test("Capture remembers the latest frame even with no statistics renderer", async () => {
+  const ui = page({ renderCaptureStats: false, overrideStatus: { ready: false } })
+  await wait()
+  await ui.controls("start").click()
+  ui.setFrameSize(1280, 720)
+  await ui.tick()
+  ui.endSharing()
+  await wait()
+  assert.match(ui.controls("status").textContent, /Last measured: 1280 × 720/)
 })
 
 test("Ending Chrome sharing reports the last measured frame after release", async () => {

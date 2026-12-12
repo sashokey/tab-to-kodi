@@ -12,27 +12,23 @@ namespace Dashboard {
     showStat("upload-errors", count + " in browser")
   }
 
-  export function updateCaptureStats(active: CaptureSession) {
-    const video = active.captured.getVideoTracks()[0]?.getSettings?.()
-    const audio = active.captured.getAudioTracks()[0]?.getSettings?.()
-    const videoSize = resolution(video)
-    active.lastVideoSize = videoSize ?? active.lastVideoSize
-    showStat("captured-video", join(videoSize, video?.frameRate ? unit(video.frameRate, "FPS") : undefined, video?.displaySurface))
+  export function updateCaptureStats(stats: CaptureStats) {
+    const { video, audio } = stats
+    showStat("captured-video", join(resolution(video), video?.frameRate ? unit(video.frameRate, "FPS") : undefined, video?.displaySurface))
     showStat("captured-audio", join(audio?.sampleRate && unit(audio.sampleRate, "Hz"), audio?.channelCount && unit(audio.channelCount, "ch")))
-    const suppression = (audio as (MediaTrackSettings & { suppressLocalAudioPlayback?: boolean }) | undefined)?.suppressLocalAudioPlayback
-    const requested = active.options.capture.audio && active.options.capture.audio.suppressLocalAudioPlayback
+    const suppression = audio?.suppressLocalAudioPlayback
     const localPlayback = suppression === true ? "Muted" : suppression === false ? "Playing locally" :
-      requested ? "Mute requested" : undefined
+      stats.requestedMute ? "Mute requested" : undefined
     showStat("local-audio", localPlayback)
-    showStat("recorder-format", active.recorder.mimeType || active.mimeType)
+    showStat("recorder-format", stats.format)
     showStat("recorder-targets", join(
-      active.recorder.videoBitsPerSecond && unit(active.recorder.videoBitsPerSecond / 1_000_000, "Mbps video"),
-      active.recorder.audioBitsPerSecond && unit(active.recorder.audioBitsPerSecond / 1000, "kbps audio"),
+      stats.videoBitsPerSecond && unit(stats.videoBitsPerSecond / 1_000_000, "Mbps video"),
+      stats.audioBitsPerSecond && unit(stats.audioBitsPerSecond / 1000, "kbps audio"),
     ))
-    showStat("queued", mb(active.uploads.bytes))
+    showStat("queued", mb(stats.queuedBytes))
   }
 
-  export function updateStreamStats(state: StreamStatus, active: CaptureSession) {
+  export function updateStreamStats(state: StreamStatus, uploadFailures: number) {
     const sample: SegmentSample = state.latest ?? {}
     const video = sample.video
     const audio = sample.audio
@@ -53,7 +49,7 @@ namespace Dashboard {
     showStat("corrupt", pair(sample.corruptPackets, sample.demuxWarnings))
     showStat("ingested", join(mb(transfer.ingestedBytes), transfer.ingestedChunks != null && unit(transfer.ingestedChunks, "chunks") || undefined))
     showStat("upload-errors", transfer.uploadErrors == null ? undefined :
-      transfer.uploadErrors + " server / " + active.uploads.failures + " browser")
+      transfer.uploadErrors + " server / " + uploadFailures + " browser")
     showStat("delivered", join(transfer.segmentsServed, mb(transfer.bytesServed)))
     showStat("delivery-errors", pair(transfer.missingSegments, transfer.interruptedSegments))
   }
