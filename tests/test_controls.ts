@@ -731,6 +731,28 @@ test("A late Kodi response cannot replace the display mode of the new destinatio
   assert.equal(ui.openRequests[0]?.features, "popup,width=1280,height=777")
 })
 
+test("Open Window keeps the clicked URL while refreshing the display", async () => {
+  let answer!: (mode: DisplayMode) => void
+  const delayed = new Promise<DisplayMode>(resolve => { answer = resolve })
+  const mode = { width: 1280, height: 720, fps: 50 }
+  let requests = 0
+  const ui = page({
+    preferences: { source: "new", "match-kodi-display": true, "window-url": "https://example.test/first" },
+    readDisplay: async () => ++requests === 1 ? mode : delayed,
+  })
+  await wait()
+  ui.advanceTime(11000)
+  const opening = ui.controls("open-window").click()
+  await wait()
+  const locked = ui.controls("source-settings").disabled
+  ui.controls("window-url").value = "unfinished"
+  answer(mode)
+  await opening
+  assert.deepEqual(ui.navigations, ["https://example.test/first"])
+  assert.equal(locked, true)
+  assert.equal(ui.controls("source-settings").disabled, false)
+})
+
 test("A second Open Window waits for the current Kodi mode", async () => {
   let answerNextLookup!: (mode: DisplayMode) => void
   const secondMode = new Promise<DisplayMode>(resolve => { answerNextLookup = resolve })

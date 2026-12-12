@@ -59,22 +59,21 @@ function createSourceWindow(view: SourceView) {
     if (opening) return
     let requested = requestedWindow()
     if (!requested) return
-    const refresh = requested.source === "kodi" && display.needsRefresh(requested, lastOpenedKodiMode)
-    if (refresh) {
-      const destination = currentDisplay()?.destination
-      display.reset()
-      await loadKodiDisplay()
-      if (currentDisplay()?.destination !== destination) return
-      requested = requestedWindow()
-      if (!requested) return
-    }
-    sourceChanged()
     if (requested.source === "manual" && !view.validateSize()) return
     opening = true
-    view.changed()
+    sourceChanged()
     try {
       const address = view.address()
       const url = address ? SourceAddress.parse(address) : undefined
+      const refresh = requested.source === "kodi" && display.needsRefresh(requested, lastOpenedKodiMode)
+      if (refresh) {
+        const destination = currentDisplay()?.destination
+        display.reset()
+        await loadKodiDisplay()
+        if (currentDisplay()?.destination !== destination) return
+        requested = requestedWindow()
+        if (!requested) return
+      }
       const { size } = requested
       const { availLeft, availTop } = window.screen as Screen & { availLeft: number; availTop: number }
       const point = JSON.stringify({ x: availLeft + 1, y: availTop + 1 })
