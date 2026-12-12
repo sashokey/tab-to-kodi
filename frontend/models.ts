@@ -35,9 +35,6 @@ type CaptureStats = Readonly<{
   video?: MediaTrackSettings
   audio?: MediaTrackSettings & { suppressLocalAudioPlayback?: boolean }
   requestedMute: boolean
-  format: string
-  videoBitsPerSecond: number
-  audioBitsPerSecond: number
   queuedBytes: number
 }>
 type CaptureSession = {
@@ -46,7 +43,6 @@ type CaptureSession = {
   recorder: MediaRecorder
   uploads: UploadQueue
   options: StreamOptions
-  mimeType: string
   windowFrameSizes?: WindowFrameSizes
   lastFrame?: FrameSize
   playback: KodiPlayback
@@ -56,29 +52,10 @@ type CaptureSession = {
 type Video = {
   width?: number
   height?: number
-  codec_name?: string
-  profile?: string
-  pix_fmt?: string
   codec?: string
 }
-type Audio = { codec_name?: string; codec?: string; channels?: number; sample_rate?: number | string; channel_layout?: string }
-type SegmentSample = {
-  segment?: string
-  sampleSeconds?: number
-  video?: Video | null
-  audio?: Audio | null
-  videoMbps?: number
-  audioMbps?: number
-  overheadMbps?: number
-  measuredFps?: number
-  videoFrames?: number
-  keyFrames?: number
-  audioPackets?: number
-  maxVideoGapMs?: number | null
-  longVideoGaps?: number | null
-  corruptPackets?: number
-  demuxWarnings?: number
-}
+type Audio = { codec?: string; channels?: number }
+type PublishedSegment = { segment: string; sampleSeconds: number; ageSeconds: number }
 type Transfer = {
   ingestedBytes?: number
   ingestedChunks?: number
@@ -92,10 +69,10 @@ type StreamStatus = {
   ready: boolean
   error?: string | null
   averageMbps?: number | null
-  peakSegmentMbps?: number | null
+  targetSeconds?: number
   bufferSeconds?: number
   segmentCount?: number
-  latest?: SegmentSample | null
+  latest?: PublishedSegment | null
   transfer?: Transfer
 }
 type Playback = {

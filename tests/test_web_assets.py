@@ -22,6 +22,18 @@ class WebAssetsTest(unittest.TestCase):
         page = (ROOT / "backend" / "index.html").read_text()
         self.assertIn('rel="icon" href="/favicon.png"', page)
 
+    def test_dashboard_groups_contain_only_live_stream_statistics(self):
+        page = (ROOT / "backend" / "index.html").read_text()
+        groups = re.findall(r'<h2>([^<]+)</h2>\s*<dl class="stats">(.*?)</dl>', page, re.S)
+        self.assertEqual({title: re.findall(r"<dt>(.*?)</dt>", body) for title, body in groups}, {
+            "Chrome capture": ["Captured video", "Captured audio", "Local audio", "Queued upload",
+                               "Accepted upload", "Upload errors"],
+            "HLS stream": ["HLS average", "Playlist window", "Latest segment", "Last update",
+                           "Segments sent to Kodi", "Missing / interrupted"],
+            "Kodi playback": ["State", "Position / cache", "Video", "Audio"],
+        })
+        self.assertNotIn("HLS frame rate", page)
+
     def test_new_window_url_is_optional_and_accepts_a_hostname(self):
         page = (ROOT / "backend" / "index.html").read_text()
         url_input = re.search(r'<input\b[^>]*\bid="window-url"[^>]*>', page)

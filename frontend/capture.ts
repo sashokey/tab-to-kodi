@@ -65,7 +65,6 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
           void stopCapture(message, "error")
         }),
         options,
-        mimeType,
         windowFrameSizes,
       }
       state = { phase: "recording", session: active }
@@ -109,16 +108,13 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
   }
 
   function sampleCapture(active: CaptureSession) {
-    const { captured, recorder, options } = active
+    const { captured, options } = active
     const video = captured.getVideoTracks()[0]?.getSettings()
     if (video?.width && video.height) active.lastFrame = { width: video.width, height: video.height }
     view.updateCaptureStats({
       video,
       audio: captured.getAudioTracks()[0]?.getSettings?.(),
       requestedMute: options.capture.audio && options.capture.audio.suppressLocalAudioPlayback,
-      format: recorder.mimeType || active.mimeType,
-      videoBitsPerSecond: recorder.videoBitsPerSecond,
-      audioBitsPerSecond: recorder.audioBitsPerSecond,
       queuedBytes: active.uploads.bytes,
     })
   }

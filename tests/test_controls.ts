@@ -207,11 +207,10 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
         await createSession()
         return ok({ id: sessionId })
       case capturePath: return ok({
-        ready: true, averageMbps: 17.5, bufferSeconds: 6, peakSegmentMbps: 21.3, segmentCount: 3,
-        latest: { measuredFps: 59.97, videoMbps: 18.1, audioMbps: 0.19, overheadMbps: 0.5,
-          videoFrames: 120, keyFrames: 1, longVideoGaps: 0, corruptPackets: 0, demuxWarnings: 0,
-          video: { codec_name: "h264", width: 1920, height: 1018 } },
-        transfer: { segmentsServed: 4, missingSegments: 0, interruptedSegments: 0 },
+        ready: true, averageMbps: 17.5, bufferSeconds: 6, targetSeconds: 4, segmentCount: 3,
+        latest: { segment: "segment-000002.ts", sampleSeconds: 2, ageSeconds: 1.25 },
+        transfer: { ingestedBytes: 12000000, ingestedChunks: 14, uploadErrors: 0,
+          segmentsServed: 4, bytesServed: 9000000, missingSegments: 0, interruptedSegments: 0 },
         ...overrideStatus,
       })
       case capturePath + "/kodi": return ok({ playback: await readPlayback() })
@@ -483,9 +482,12 @@ test("Start captures tab audio, sends ordered MP4, and allows Kodi to retry", as
   await ui.tick()
   assert.match(ui.controls("status").textContent, /Kodi is offline/)
   assert.match(ui.controls("bitrate").textContent, /17\.5/)
-  assert.match(ui.controls("measured-fps").textContent, /59\.97/)
-  assert.match(ui.controls("video-format").textContent, /1920 × 1018/)
-  assert.equal(ui.controls("frame-count").textContent, "120 / 1")
+  assert.match(ui.controls("captured-video").textContent, /1920 × 1018/)
+  assert.match(ui.controls("window-size").textContent, /6 s.*3 segments.*4 s/)
+  assert.match(ui.controls("segment").textContent, /segment-000002\.ts.*2 s/)
+  assert.match(ui.controls("segment-age").textContent, /1\.25 s ago/)
+  assert.match(ui.controls("ingested").textContent, /12\.00 MB.*14 chunks/)
+  assert.match(ui.controls("delivered").textContent, /4.*9\.00 MB/)
   assert.equal(ui.controls("delivery-errors").textContent, "0 / 0")
   const body = ui.requests.find(request => request.url === "/api/session")?.options.body
   assert.ok(typeof body === "string")
@@ -548,7 +550,8 @@ test("An invalid server ID releases the picker without recording", async () => {
 })
 
 test("Invalid readiness or metrics cannot open a stream in Kodi", async () => {
-  for (const overrideStatus of [{ ready: "false" }, { latest: { video: { width: "large" } } }, { transfer: [] }]) {
+  for (const overrideStatus of [{ ready: "false" }, { latest: { video: { width: "large" } } }, { transfer: [] },
+    { latest: { segment: "segment-000002.ts", sampleSeconds: 2, ageSeconds: -1 } }, { targetSeconds: -1 }]) {
     const ui = page({ overrideStatus })
     await wait()
     await ui.controls("start").click()
@@ -1320,6 +1323,21 @@ test("Validate the exact session settings with the server before capture", async
   assert.ok(check && create)
   assert.equal(check.options.body, create.options.body)
   assert.ok(ui.requests.indexOf(check) < ui.requests.indexOf(create))
+})
+
+test("A missing publication clears the segment and its age without losing counters", async () => {
+  const overrideStatus: Record<string, unknown> = {}
+  const ui = page({ overrideStatus })
+  await wait()
+  await ui.controls("start").click()
+  await ui.tick()
+  overrideStatus.latest = null
+  overrideStatus.ready = false
+  await ui.tick()
+  assert.equal(ui.controls("segment").textContent, "—")
+  assert.equal(ui.controls("segment-age").textContent, "—")
+  assert.match(ui.controls("delivered").textContent, /9\.00 MB/)
+  assert.equal(ui.controls("play").disabled, true)
 })
 
 test("Reject an unaffordable HLS window before opening the capture picker", async () => {

@@ -4,7 +4,7 @@ import uuid
 from contextlib import contextmanager
 
 from encoder import FFmpegProcess
-from hls import HlsBuffer, PLAYLIST_NAME, microseconds, window_seconds
+from hls import HlsBuffer, PLAYLIST_NAME
 from sessions import Ended
 from stream_settings import HlsSettings
 from telemetry import Telemetry
@@ -28,8 +28,7 @@ class Stream:
         self._closed = False
         self.telemetry = Telemetry()
         self.last_upload = time.monotonic()
-        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds,
-                             on_publish=self.telemetry.schedule)
+        self.hls = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds)
         self.encoder = FFmpegProcess(ffmpeg, settings, port, self.playlist_path)
 
     @property
@@ -76,19 +75,16 @@ class Stream:
     def process_error(self):
         return self.hls.error or self.encoder.error()
 
-    def has_start_buffer(self, duration=None):
-        if duration is None:
-            duration = window_seconds(self.hls.window())
-        return microseconds(duration) >= microseconds(self.settings.start_buffer_seconds)
+    def has_start_buffer(self):
+        return self.hls.snapshot().ready(self.settings.start_buffer_seconds)
 
     def status(self):
-        segments = self.hls.window()
-        duration = window_seconds(segments)
+        window = self.hls.snapshot()
         error = self.process_error()
         return {
-            "ready": error is None and self.has_start_buffer(duration),
+            "ready": error is None and window.ready(self.settings.start_buffer_seconds),
             "error": error,
-            **self.telemetry.summary(segments, duration),
+            **self.telemetry.summary(window),
         }
 
     def close(self):
@@ -97,5 +93,4 @@ class Stream:
         try:
             self.encoder.close()
         finally:
-            self.telemetry.close()
             self.hls.close()

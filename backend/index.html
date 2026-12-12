@@ -107,8 +107,6 @@
       <dl class="numbers">
         <div><dt>Kodi</dt><dd id="destination">—</dd></div>
         <div><dt>Video target</dt><dd id="target">—</dd></div>
-        <div><dt>HLS average</dt><dd id="bitrate">—</dd></div>
-        <div><dt>HLS frame rate</dt><dd id="measured-fps">—</dd></div>
       </dl>
     </header>
 
@@ -155,8 +153,6 @@
             <div><dt>Captured video</dt><dd id="captured-video">—</dd></div>
             <div><dt>Captured audio</dt><dd id="captured-audio">—</dd></div>
             <div><dt>Local audio</dt><dd id="local-audio">—</dd></div>
-            <div><dt>Recorder format</dt><dd id="recorder-format">—</dd></div>
-            <div><dt>Recorder bitrates</dt><dd id="recorder-targets">—</dd></div>
             <div><dt>Queued upload</dt><dd id="queued">—</dd></div>
             <div><dt>Accepted upload</dt><dd id="ingested">—</dd></div>
             <div><dt>Upload errors</dt><dd id="upload-errors">—</dd></div>
@@ -168,21 +164,13 @@
         <section class="card">
           <h2>HLS stream</h2>
           <dl class="stats">
+            <div><dt>HLS average</dt><dd id="bitrate">—</dd></div>
             <div><dt>Playlist window</dt><dd id="window-size">—</dd></div>
-            <div><dt>Peak segment rate</dt><dd id="peak-rate">—</dd></div>
             <div><dt>Latest segment</dt><dd id="segment">—</dd></div>
-            <div><dt>Encoded video</dt><dd id="video-format">—</dd></div>
-            <div><dt>Encoded audio</dt><dd id="audio-format">—</dd></div>
-            <div><dt>Video / audio / overhead</dt><dd id="rates">—</dd></div>
-            <div><dt>Video frames / keyframes</dt><dd id="frame-count">—</dd></div>
-            <div><dt>Audio packets</dt><dd id="audio-packets">—</dd></div>
-            <div><dt>Longest video interval</dt><dd id="frame-gap">—</dd></div>
-            <div><dt>Long timestamp gaps</dt><dd id="gap-count">—</dd></div>
-            <div><dt>Corrupt packets / warnings</dt><dd id="corrupt">—</dd></div>
+            <div><dt>Last update</dt><dd id="segment-age">—</dd></div>
             <div><dt>Segments sent to Kodi</dt><dd id="delivered">—</dd></div>
             <div><dt>Missing / interrupted</dt><dd id="delivery-errors">—</dd></div>
           </dl>
-          <p class="hint">Frame and track measurements use the latest complete segment. Timing gaps indicate irregular frame spacing.</p>
         </section>
 
         <section class="card">

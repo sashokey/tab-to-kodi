@@ -30,6 +30,20 @@ class Segment:
     size: int
 
 
+@dataclass(frozen=True)
+class PublishedWindow:
+    segments: tuple
+    target_seconds: int
+    age_seconds: float
+
+    @property
+    def seconds(self):
+        return window_seconds(self.segments)
+
+    def ready(self, startup_seconds):
+        return microseconds(self.seconds) >= microseconds(startup_seconds)
+
+
 @dataclass
 class Media:
     data: bytes
@@ -122,8 +136,13 @@ class LivePlaylist:
         self._target_seconds = target_seconds
         self._pending_limit = pending_limit
         self._pending = {}
+        self._published_at = None
         self.window = ()
         self.body = None
+
+    def snapshot(self):
+        age = 0 if self._published_at is None else time.monotonic() - self._published_at
+        return PublishedWindow(self.window, self._target_seconds, age)
 
     def can_complete(self, name, segments):
         if not self.window or segment_number(name) != segment_number(self.window[-1].name) + 1:
@@ -164,6 +183,7 @@ class LivePlaylist:
         if latest is None:
             return False
         last, self.body = latest
+        self._published_at = time.monotonic()
         self._target_seconds = target
         self.window = window
         self._pending = {number: entry for number, entry in self._pending.items() if number > last}
@@ -171,15 +191,15 @@ class LivePlaylist:
 
     def clear(self):
         self._pending.clear()
+        self._published_at = None
         self.window = ()
         self.body = None
 
 
 class HlsBuffer:
-    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0, on_publish=None):
+    def __init__(self, playlist_size, max_media_bytes=MAX_MEDIA_BYTES, *, target_seconds=0):
         self._playlist_size = playlist_size
         self._pending_limit = 2 * playlist_size
-        self._on_publish = on_publish
         self._max_media_bytes = max_media_bytes
         self._lock = threading.Lock()
         self._upload_lock = threading.Lock()
@@ -258,12 +278,8 @@ class HlsBuffer:
             else:
                 self._store_segment(name, body)
             previous = self._playlist.window
-            if not self._playlist.publish(self._resolve_segments, recover_from):
-                return
-            self._retain_window(previous, self._playlist.window)
-            published = self._playlist.window[-1]
-        if self._on_publish is not None:
-            self._on_publish(published, self)
+            if self._playlist.publish(self._resolve_segments, recover_from):
+                self._retain_window(previous, self._playlist.window)
 
     def _store_segment(self, name, body):
         window = self._playlist.window
@@ -333,6 +349,10 @@ class HlsBuffer:
     def window(self):
         with self._lock:
             return self._playlist.window
+
+    def snapshot(self):
+        with self._lock:
+            return self._playlist.snapshot()
 
     def close(self):
         with self._lock:

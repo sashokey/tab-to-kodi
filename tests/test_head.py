@@ -304,7 +304,7 @@ class HlsUploadTest(unittest.TestCase):
     def setUp(self):
         self.server = MemoryAppServer(8090, "ffmpeg", Kodi("127.0.0.1", 9090), 20_000_000)
         self.addCleanup(self.server.server_close)
-        with patch("subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
+        with patch("subprocess.Popen") as popen:
             self.process = popen.return_value
             self.process.poll.return_value = 0
             self.stream = self.server.sessions.start({"playlistSize": 3, "startBufferSeconds": 3})
@@ -698,7 +698,7 @@ class WindowTimingTest(unittest.TestCase):
     def test_ready_and_play_use_the_same_unrounded_window(self):
         from pipeline import Stream, HlsSettings
         for last, expected in (("1.199999", False), ("1.200000", True)):
-            with self.subTest(last=last), patch("subprocess.Popen") as popen, patch("telemetry.shutil.which", return_value=None):
+            with self.subTest(last=last), patch("subprocess.Popen") as popen:
                 popen.return_value.poll.return_value = None
                 stream = Stream("ffmpeg", HlsSettings(1.2, 10, 12), Kodi("127.0.0.1", 9090), 8090)
                 self.addCleanup(stream.close)

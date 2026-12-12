@@ -167,10 +167,9 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(list(self.app_temp.iterdir()), [], "The backend created named temporary files")
             self.assertGreater(state["averageMbps"], 0)
             self.assertEqual(state["transfer"]["ingestedBytes"], source.stat().st_size)
-            self.assertEqual(state["latest"]["video"]["codec_name"], "h264")
-            self.assertNotIn("level", state["latest"]["video"])
-            self.assertEqual(state["latest"]["audio"]["codec_name"], "aac")
-            self.assertGreater(state["latest"]["measuredFps"], 9)
+            self.assertEqual(state["targetSeconds"], 4)
+            self.assertGreater(state["latest"]["sampleSeconds"], 0)
+            self.assertGreaterEqual(state["latest"]["ageSeconds"], 0)
             self.assertEqual(self.request("POST", path + "/play", b"")[0], 502)
             self.assertEqual(self.request("POST", path + "/play", b""), (204, b""))
             message = self.kodi.requests[-1]

@@ -7,9 +7,8 @@ const NUMERIC_FIELDS = [
 ] as const
 const FIELD_IDS = [...NUMERIC_FIELDS, "send-audio", "mute-local", "match-kodi-display", "kodi-host"] as const
 const STAT_IDS = [
-  "measured-fps", "bitrate", "captured-video", "captured-audio", "local-audio", "recorder-format", "recorder-targets",
-  "queued", "ingested", "upload-errors", "window-size", "peak-rate", "segment", "video-format", "audio-format",
-  "rates", "frame-count", "audio-packets", "frame-gap", "gap-count", "corrupt", "delivered",
+  "captured-video", "captured-audio", "local-audio", "queued", "ingested", "upload-errors",
+  "bitrate", "window-size", "segment", "segment-age", "delivered",
   "delivery-errors", "kodi-state", "kodi-position", "kodi-video", "kodi-audio",
 ] as const
 type FieldId = typeof FIELD_IDS[number]

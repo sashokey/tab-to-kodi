@@ -44,20 +44,10 @@ namespace Responses {
     return record(data) && positive(data.scale)
   }
 
-  function streams(data: Record<string, unknown>) {
-    const { video, audio } = data
-    return (video == null || (record(video) && optional(video, finite, "width", "height") &&
-        optional(video, text, "codec_name", "codec", "profile", "pix_fmt"))) &&
-      (audio == null || (record(audio) && optional(audio, finite, "channels") &&
-        optional(audio, text, "codec_name", "codec", "channel_layout") &&
-        optional(audio, rate => text(rate) || finite(rate), "sample_rate")))
-  }
-
-  function sample(data: unknown) {
-    return data == null || (record(data) && streams(data) && optional(data, text, "segment") &&
-      optional(data, nullableNumber, "maxVideoGapMs", "longVideoGaps") &&
-      optional(data, finite, "sampleSeconds", "videoMbps", "audioMbps", "overheadMbps", "measuredFps",
-        "videoFrames", "keyFrames", "audioPackets", "corruptPackets", "demuxWarnings"))
+  function publishedSegment(data: unknown) {
+    return data == null || (record(data) && typeof data.segment === "string" &&
+      /^segment-[0-9]{6,19}\.ts$/.test(data.segment) && positive(data.sampleSeconds) &&
+      finite(data.ageSeconds) && data.ageSeconds >= 0)
   }
 
   function transfer(data: unknown) {
@@ -68,15 +58,19 @@ namespace Responses {
   export function status(data: unknown): data is StreamStatus {
     return record(data) && typeof data.ready === "boolean" && nullableText(data.error) &&
       optional(data, finite, "bufferSeconds", "segmentCount") &&
-      optional(data, nullableNumber, "averageMbps", "peakSegmentMbps") &&
-      sample(data.latest) && optional(data, transfer, "transfer")
+      optional(data, nullableNumber, "averageMbps") && optional(data, integer, "targetSeconds") &&
+      publishedSegment(data.latest) && optional(data, transfer, "transfer")
   }
 
   export function playback(data: unknown): data is { playback: Playback | null } {
     if (!record(data)) return false
     const player = data.playback
     if (player === null) return true
-    return record(player) && streams(player) && nullableNumber(player.speed) && nullableNumber(player.cachePercent) &&
+    return record(player) && nullableNumber(player.speed) && nullableNumber(player.cachePercent) &&
+      (player.video == null || (record(player.video) && optional(player.video, finite, "width", "height") &&
+        optional(player.video, text, "codec"))) &&
+      (player.audio == null || (record(player.audio) && optional(player.audio, finite, "channels") &&
+        optional(player.audio, text, "codec"))) &&
       (player.time == null || (record(player.time) && optional(player.time, finite, "hours", "minutes", "seconds"))) &&
       optional(player, nullableText, "fps", "videoDecoder", "audioDecoder", "audioSampleRate", "audioLayout")
   }

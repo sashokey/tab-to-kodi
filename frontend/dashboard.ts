@@ -20,33 +20,16 @@ namespace Dashboard {
     const localPlayback = suppression === true ? "Muted" : suppression === false ? "Playing locally" :
       stats.requestedMute ? "Mute requested" : undefined
     showStat("local-audio", localPlayback)
-    showStat("recorder-format", stats.format)
-    showStat("recorder-targets", join(
-      stats.videoBitsPerSecond && unit(stats.videoBitsPerSecond / 1_000_000, "Mbps video"),
-      stats.audioBitsPerSecond && unit(stats.audioBitsPerSecond / 1000, "kbps audio"),
-    ))
     showStat("queued", mb(stats.queuedBytes))
   }
 
   export function updateStreamStats(state: StreamStatus, uploadFailures: number) {
-    const sample: SegmentSample = state.latest ?? {}
-    const video = sample.video
-    const audio = sample.audio
-    const transfer: Transfer = state.transfer ?? {}
+    const transfer = state.transfer ?? {}
     showStat("bitrate", unit(state.averageMbps, "Mbps"))
-    showStat("measured-fps", unit(sample.measuredFps, "FPS"))
-    showStat("window-size", join(state.bufferSeconds != null ? unit(state.bufferSeconds, "s") : undefined, state.segmentCount != null ? unit(state.segmentCount, "segments") : undefined))
-    showStat("peak-rate", unit(state.peakSegmentMbps, "Mbps"))
-    showStat("segment", join(sample.segment, sample.sampleSeconds && unit(sample.sampleSeconds, "s")))
-    showStat("video-format", join(video?.codec_name, resolution(video), video?.profile, video?.pix_fmt))
-    showStat("audio-format", join(audio?.codec_name, audio?.sample_rate && unit(audio.sample_rate, "Hz"), audio?.channel_layout || unit(audio?.channels, "ch")))
-    showStat("rates", sample.videoMbps == null ? undefined :
-      [sample.videoMbps, sample.audioMbps, sample.overheadMbps].join(" / ") + " Mbps")
-    showStat("frame-count", pair(sample.videoFrames, sample.keyFrames))
-    showStat("audio-packets", sample.audioPackets)
-    showStat("frame-gap", unit(sample.maxVideoGapMs, "ms"))
-    showStat("gap-count", sample.longVideoGaps)
-    showStat("corrupt", pair(sample.corruptPackets, sample.demuxWarnings))
+    showStat("window-size", join(unit(state.bufferSeconds, "s"), unit(state.segmentCount, "segments"),
+      unit(state.targetSeconds, "s target")))
+    showStat("segment", join(state.latest?.segment, unit(state.latest?.sampleSeconds, "s")))
+    showStat("segment-age", unit(state.latest?.ageSeconds, "s ago"))
     showStat("ingested", join(mb(transfer.ingestedBytes), transfer.ingestedChunks != null && unit(transfer.ingestedChunks, "chunks") || undefined))
     showStat("upload-errors", transfer.uploadErrors == null ? undefined :
       transfer.uploadErrors + " server / " + uploadFailures + " browser")
@@ -75,8 +58,7 @@ namespace Dashboard {
     showStat("captured-video")
     showStat("captured-audio")
     showStat("local-audio", "Capture released")
-    showStat("recorder-format")
-    showStat("recorder-targets")
+    showStat("segment-age")
     showStat("queued", mb(0))
   }
 }
