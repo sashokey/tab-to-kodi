@@ -32,7 +32,7 @@ function connect(config: ServerSettings) {
   }
 
   function settingsChanged() {
-    Dashboard.showPlan()
+    capture.invalidateCheck()
     showStat("destination", destinationKey(kodiDestination()))
     showStat("target", unit(number("video-mbps"), "Mbps"))
     enableControls()
@@ -42,10 +42,11 @@ function connect(config: ServerSettings) {
     if (capture.busy() || source.isOpening()) return
     const useNewWindow = controls["source-new"].checked
     const captureWindow = useNewWindow ? source.matchingWindow() : undefined
-    if (useNewWindow && !captureWindow) return
-    if (!validateFields(FIELD_IDS)) return
+    if (useNewWindow && !captureWindow) return capture.invalidateCheck()
+    if (!validateFields(FIELD_IDS)) return capture.invalidateCheck()
     const options = currentOptions(captureWindow)
     if (!validKodiHost(options.server.kodiHost, config)) {
+      capture.invalidateCheck()
       show("Enter a local IPv4 address for Kodi.", "error")
       controls["kodi-host"].closest("details")?.setAttribute("open", "")
       controls["kodi-host"].focus()
@@ -66,6 +67,7 @@ function connect(config: ServerSettings) {
   }
   for (const id of ["source-existing", "source-new"] as const) {
     controls[id].addEventListener("change", () => {
+      capture.invalidateCheck()
       source.sourceChanged()
       void source.loadKodiDisplay()
       void Preferences.savePreferences({ source: controls["source-new"].checked ? "new" : "existing" })
@@ -76,17 +78,21 @@ function connect(config: ServerSettings) {
   }
   controls["retry-kodi-display"].addEventListener("click", source.retryLookup)
   controls["window-url"].addEventListener("input", () => {
+    capture.invalidateCheck()
     source.sourceChanged()
     Preferences.scheduleSourceAddress()
   })
   controls["window-url"].addEventListener("change", Preferences.flushSourceAddress)
   controls["open-window"].addEventListener("click", () => {
-    if (!capture.busy()) return source.openSourceWindow()
+    if (capture.busy()) return
+    capture.invalidateCheck()
+    return source.openSourceWindow()
   })
   controls.start.addEventListener("click", start)
   controls.stop.addEventListener("click", () => capture.stopCapture())
   controls.play.addEventListener("click", capture.play)
   addEventListener("pagehide", () => {
+    capture.invalidateCheck()
     Preferences.flushSourceAddress()
     void capture.stopCapture("Capture ended.", "normal", true)
   })

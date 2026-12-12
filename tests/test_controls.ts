@@ -83,7 +83,7 @@ const capturePath = "/api/session/" + captureId
 function page({ sessionId = captureId, overrideStatus = {} as Record<string, unknown>, maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   overrideSettings = {} as Record<string, unknown>, upload = async () => {},
-  checkSettings = preflight,
+  checkSettings = preflight, recorderAvailable = (): boolean => true,
   stopFailure = "", firstPlayStatus = 502, retryFailure = false, playDelay = Promise.resolve(),
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
@@ -164,6 +164,7 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
     dataavailable?: (event: { data: Blob }) => void
 
     static isTypeSupported(mimeType: string) {
+      if (!recorderAvailable()) return false
       return mimeType.includes("avc1,mp4a.40.2") || (supportsAvc3 && mimeType.includes("avc3,mp4a.40.2"))
     }
     constructor(recorded: typeof stream, options: MediaRecorderOptions) {
@@ -1324,6 +1325,80 @@ test("Validate the exact session settings with the server before capture", async
   assert.ok(check && create)
   assert.equal(check.options.body, create.options.body)
   assert.ok(ui.requests.indexOf(check) < ui.requests.indexOf(create))
+})
+
+async function expireDuringCheck(ui: ReturnType<typeof page>) {
+  await wait()
+  ui.setUserActivation(true)
+  const pending = ui.controls("start").click()
+  ui.setUserActivation(false)
+  await pending
+  assert.equal(ui.captureOptions.length, 0)
+  assert.match(ui.controls("status").textContent, /Click Start/)
+  ui.setUserActivation(true)
+}
+
+test("A fresh click uses an expired-activation check synchronously and only once", async () => {
+  const ui = page()
+  await expireDuringCheck(ui)
+  ui.advanceTime(4999)
+  const retry = ui.controls("start").click()
+  assert.equal(ui.captureOptions.length, 1)
+  ui.setUserActivation(false)
+  await retry
+  assert.equal(ui.recorderStarts.length, 1)
+  assert.equal(ui.requests.filter(r => r.url === "/api/session/check").length, 1)
+  await ui.controls("stop").click()
+  ui.setUserActivation(true)
+  await ui.controls("start").click()
+  assert.equal(ui.requests.filter(r => r.url === "/api/session/check").length, 2)
+})
+
+test("Edits, a changed request, timeout and pagehide invalidate the spare check", async () => {
+  for (const event of ["edit", "request", "timeout", "hide", "url"]) {
+    const ui = page()
+    await expireDuringCheck(ui)
+    if (event === "edit") {
+      ui.controls("video-mbps").value = "21"
+      await ui.controls("video-mbps").fire("input")
+      ui.controls("video-mbps").value = "20"
+      await ui.controls("video-mbps").fire("input")
+    }
+    if (event === "request") ui.controls("video-mbps").value = "21"
+    if (event === "timeout") ui.advanceTime(5000)
+    if (event === "hide") ui.hide()
+    if (event === "url") await ui.controls("window-url").fire("input")
+    const retry = ui.controls("start").click()
+    assert.equal(ui.captureOptions.length, 0, event)
+    await retry
+    assert.equal(ui.requests.filter(r => r.url === "/api/session/check").length, 2, event)
+  }
+})
+
+for (const reason of ["field", "recorder"]) {
+  test("A failed " + reason + " check consumes the one-use retry", async () => {
+    let available = true
+    const ui = page({ recorderAvailable: () => available })
+    await expireDuringCheck(ui)
+    if (reason === "field") ui.controls("max-width").value = ""
+    else available = false
+    await ui.controls("start").click()
+    assert.equal(ui.captureOptions.length, 0)
+    available = true
+    ui.controls("max-width").value = "1920"
+    await ui.controls("start").click()
+    assert.equal(ui.requests.filter(r => r.url === "/api/session/check").length, 2, reason)
+    assert.equal(ui.recorderStarts.length, 1)
+  })
+}
+
+test("A session taken after the check releases the tracks on the one-use retry", async () => {
+  const ui = page({ createSession: async () => { throw new Error("Busy") } })
+  await expireDuringCheck(ui)
+  await ui.controls("start").click()
+  assert.equal(ui.requests.filter(r => r.url === "/api/session/check").length, 1)
+  assert.equal(ui.recorderStarts.length, 0)
+  assert.equal(ui.stoppedTracks, 2)
 })
 
 test("The capture plan shows the HLS reserve and clears stale estimates after an edit", async () => {

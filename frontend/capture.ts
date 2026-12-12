@@ -12,6 +12,20 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
   type Starting = { phase: "starting"; cancel: AbortController; media?: MediaStream }
   type State = { phase: "idle" } | Starting | { phase: "recording"; session: CaptureSession } | { phase: "stopping" }
   let state: State = { phase: "idle" }
+  const retryLifetimeMs = 5000
+  let retry: { request: string; expiresAt: number } | undefined
+
+  function invalidateCheck() {
+    retry = undefined
+    view.showPlan()
+  }
+
+  function takeCheck(request: string) {
+    const saved = retry
+    retry = undefined
+    return saved?.request === request && performance.now() < saved.expiresAt &&
+      navigator.userActivation?.isActive === true
+  }
 
   function current() { return state.phase === "recording" ? state.session : undefined }
   function busy() { return state.phase !== "idle" }
@@ -30,15 +44,19 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
     view.changed()
     try {
       const request = JSON.stringify({ ...options.server, estimate: true })
+      const checked = takeCheck(request)
       const mimeType = TabVideo.recorderFormat()
       const windowFrameSizes = captureWindow && TabVideo.allowedWindowFrameSizes(captureWindow.size, mimeType)
-      view.showPlan()
-      const plan = await Server.readJson("/api/session/check", Responses.plan, "POST", request)
-      if (state !== starting) return
-      view.showPlan(plan)
-      if (navigator.userActivation?.isActive === false) {
-        view.show("Settings checked. Click Start to choose a tab.")
-        return
+      if (!checked) {
+        view.showPlan()
+        const plan = await Server.readJson("/api/session/check", Responses.plan, "POST", request)
+        if (state !== starting) return
+        view.showPlan(plan)
+        if (navigator.userActivation?.isActive === false) {
+          retry = { request, expiresAt: performance.now() + retryLifetimeMs }
+          view.show("Settings checked. Click Start to choose a tab.")
+          return
+        }
       }
       view.show("Choose a Chrome tab in the sharing dialog.")
       const captured = await navigator.mediaDevices.getDisplayMedia(options.capture)
@@ -209,5 +227,5 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
     }
   }
 
-  return { busy, canStop, canPlay, play, startCapture, stopCapture }
+  return { busy, canStop, canPlay, play, startCapture, stopCapture, invalidateCheck }
 }
