@@ -1,5 +1,6 @@
 import re
 import unittest
+from unittest.mock import patch
 
 from hls import HlsBuffer, HlsLimitExceeded, PLAYLIST_NAME, window_seconds
 from pipeline import HlsSettings
@@ -115,6 +116,65 @@ class LiveWindowTest(unittest.TestCase):
             latest = self.publish(1.5)
         self.check_window(latest, 7, (1.5,) * 4)
         self.assertIsNone(self.buffer.error)
+
+    def fill_gap(self, capacity, seconds=2, ahead=6):
+        self.durations = []
+        self.buffer = HlsBuffer(3, max_media_bytes=capacity, target_seconds=4)
+        for _ in range(6):
+            self.publish(seconds)
+        before = self.read_playlist()
+        self.durations.append(seconds)
+        self.send_playlist(6)
+        for _ in range(ahead):
+            self.publish(seconds)
+        self.assertEqual(self.read_playlist(), before)
+
+    @patch("time.monotonic")
+    def test_partial_reorder_queue_also_keeps_the_recovered_segment(self, clock):
+        for seconds, ahead, lifetime in [(3, 4, 18), (2.4, 5, 16.8)]:
+            with self.subTest(seconds=seconds):
+                clock.return_value = 10
+                self.fill_gap(70, seconds, ahead)
+                self.upload("segment-000006.ts", b"video")
+                self.check_window(self.read_playlist(), 6, (seconds,) * (ahead + 1))
+                clock.return_value = 12
+                self.publish(seconds)
+                clock.return_value = 12 + lifetime - 0.001
+                with self.buffer.read("segment-000006.ts") as data:
+                    self.assertEqual(data, b"video")
+                clock.return_value += 0.002
+                with self.assertRaises(FileNotFoundError), self.buffer.read("segment-000006.ts"):
+                    self.fail("Recovered segment outlived its deadline")
+
+    @patch("time.monotonic")
+    def test_reserved_segment_is_published_and_retained_until_its_deadline(self, clock):
+        clock.return_value = 10
+        self.fill_gap(70)
+        self.upload("segment-000006.ts", b"video")
+        self.check_window(self.read_playlist(), 6, (2,) * 7)
+        clock.return_value = 12
+        self.check_window(self.publish(2), 8, (2,) * 6)
+        clock.return_value = 27.999
+        with self.buffer.read("segment-000006.ts") as data:
+            self.assertEqual(data, b"video")
+        clock.return_value = 28
+        with self.assertRaises(FileNotFoundError), self.buffer.read("segment-000006.ts"):
+            self.fail("Recovered segment outlived its deadline")
+
+    def test_recovery_fits_exact_byte_limit(self):
+        self.fill_gap(65)
+        self.upload("segment-000006.ts", b"video")
+        self.check_window(self.read_playlist(), 6, (2,) * 7)
+
+    def test_recovery_never_bypasses_the_byte_limit(self):
+        self.fill_gap(64)
+        with self.assertRaisesRegex(HlsLimitExceeded, "memory"):
+            self.upload("segment-000006.ts", b"video")
+
+    def test_unrelated_segment_cannot_use_the_reserve(self):
+        self.fill_gap(70)
+        with self.assertRaisesRegex(ValueError, "reorder"):
+            self.upload("segment-000013.ts", b"video")
 
     def test_late_playlist_can_supply_a_missing_prefix_without_rolling_back(self):
         for _ in range(3):

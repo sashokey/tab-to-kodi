@@ -39,14 +39,21 @@ class Media:
     expires_at: float = 0
 
 
-class HlsLimitExceeded(ValueError):
-    def __init__(self):
-        super().__init__("The HLS buffer reached its memory limit.")
+class HlsFailure(ValueError):
+    pass
 
 
-class HlsDurationExceeded(ValueError):
-    def __init__(self):
-        super().__init__("A segment exceeded the fixed HLS target duration. Restart the capture.")
+class HlsLimitExceeded(HlsFailure):
+    def __init__(self, message="The HLS buffer reached its memory limit."):
+        super().__init__(message)
+
+
+class HlsReorderExceeded(HlsFailure):
+    pass
+
+
+class HlsDurationExceeded(HlsFailure):
+    pass
 
 
 def playlist_entries(body, playlist_size):
@@ -74,13 +81,13 @@ def segment_number(name):
     return int(SEGMENT_NAME.fullmatch(name)[1])
 
 
-def live_window(previous, incoming, target):
+def live_window(previous, incoming, target, recover_from):
     remaining = target * MIN_LIVE_TARGETS * MICROSECONDS_PER_SECOND
     remaining -= sum(microseconds(item.seconds) for item in incoming)
     prefix = []
     first = segment_number(incoming[0].name)
     for item in reversed(previous):
-        if remaining <= 0:
+        if remaining <= 0 and (recover_from is None or first <= recover_from):
             break
         number = segment_number(item.name)
         if number >= first:
@@ -118,6 +125,12 @@ class LivePlaylist:
         self.window = ()
         self.body = None
 
+    def can_complete(self, name, segments):
+        if not self.window or segment_number(name) != segment_number(self.window[-1].name) + 1:
+            return False
+        return any({key for key, _ in entries if key not in segments} == {name}
+                   for _, entries in self._pending.values())
+
     def stage(self, body, entries):
         last = segment_number(entries[-1][0])
         if self.window and last <= segment_number(self.window[-1].name):
@@ -126,7 +139,7 @@ class LivePlaylist:
         if len(self._pending) > self._pending_limit:
             del self._pending[min(self._pending)]
 
-    def publish(self, resolve_segments):
+    def publish(self, resolve_segments, recover_from):
         window = self.window
         target = self._target_seconds
         latest = None
@@ -140,8 +153,8 @@ class LivePlaylist:
                 if not window:
                     target = max(1, target, int(declared[1]))
                 if any(microseconds(item.seconds) >= (target + 0.5) * MICROSECONDS_PER_SECOND for item in incoming):
-                    raise HlsDurationExceeded()
-                extended = live_window(window, incoming, target)
+                    raise HlsDurationExceeded("A segment exceeded the fixed HLS target duration. Restart the capture.")
+                extended = live_window(window, incoming, target, recover_from)
                 if extended is None:
                     continue
                 body = render_playlist(body, target, extended[:-len(incoming)])
@@ -179,30 +192,41 @@ class HlsBuffer:
     @property
     def error(self):
         with self._lock:
-            return str(self._failure()) if self._failure else None
+            return self._failure[1] if self._failure else None
+
+    def _admit(self, name):
+        if self._closed:
+            raise FileNotFoundError(name)
+        if self._failure:
+            kind, message = self._failure
+            raise kind(message)
+        if name == PLAYLIST_NAME:
+            return None
+        self._expire_media()
+        if name in self._segments:
+            return None
+        pending = sum(not media.retain_seconds for media in self._segments.values())
+        if pending <= self._pending_limit and self._playlist.can_complete(name, self._segments):
+            return segment_number(name)
+        if pending >= self._pending_limit:
+            raise HlsReorderExceeded("The HLS reorder window is full. A segment is missing.")
+        return None
 
     def receive(self, name, read_body):
         with self._upload_lock:
-            with self._lock:
-                if self._closed:
-                    raise FileNotFoundError(name)
-                if self._failure:
-                    raise self._failure()
+            duplicate = False
             try:
-                if name != PLAYLIST_NAME:
-                    with self._lock:
-                        self._expire_media()
-                        pending = sum(not media.retain_seconds for media in self._segments.values())
-                        if name not in self._segments and pending >= self._pending_limit:
-                            raise HlsLimitExceeded()
+                with self._lock:
+                    recover_from = self._admit(name)
+                    duplicate = name in self._segments
                 body = read_body(lambda size: self._reserve_upload(name, size))
                 if not body:
                     raise ValueError("Empty HLS upload.")
-                self._store(name, body)
-            except (HlsDurationExceeded, HlsLimitExceeded) as error:
+                self._store(name, body, recover_from)
+            except HlsFailure as error:
                 with self._lock:
-                    if isinstance(error, HlsDurationExceeded) or name not in self._segments:
-                        self._failure = type(error)
+                    if self._failure is None and not duplicate:
+                        self._failure = type(error), str(error)
                 raise
 
     def _reserve_upload(self, name, size):
@@ -224,7 +248,7 @@ class HlsBuffer:
             if media.expires_at and media.expires_at <= now:
                 self._evict(name)
 
-    def _store(self, name, body):
+    def _store(self, name, body, recover_from):
         entries = playlist_entries(body, self._playlist_size) if name == PLAYLIST_NAME else None
         with self._lock:
             if self._closed:
@@ -234,7 +258,7 @@ class HlsBuffer:
             else:
                 self._store_segment(name, body)
             previous = self._playlist.window
-            if not self._playlist.publish(self._resolve_segments):
+            if not self._playlist.publish(self._resolve_segments, recover_from):
                 return
             self._retain_window(previous, self._playlist.window)
             published = self._playlist.window[-1]

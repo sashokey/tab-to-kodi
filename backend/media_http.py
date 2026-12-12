@@ -1,7 +1,7 @@
 import re
 from io import BytesIO
 
-from hls import HlsLimitExceeded, PLAYLIST_NAME, SEGMENT_NAME
+from hls import HlsLimitExceeded, HlsReorderExceeded, PLAYLIST_NAME, SEGMENT_NAME
 from http_transport import CONNECTION_ERRORS, RequestError, content_length
 
 
@@ -28,6 +28,8 @@ class HlsUpload:
             buffer.receive(filename, self.read_body)
         except HlsLimitExceeded as error:
             raise RequestError(413, str(error)) from error
+        except HlsReorderExceeded as error:
+            raise RequestError(409, str(error)) from error
         except FileNotFoundError as error:
             raise RequestError(404, "This capture has ended.") from error
         except ValueError as error:

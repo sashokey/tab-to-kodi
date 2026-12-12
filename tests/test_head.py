@@ -544,6 +544,14 @@ class HlsUploadTest(unittest.TestCase):
                 self.stream.play()
             play.assert_not_called()
 
+    def test_reorder_queue_errors_are_distinct_from_media_byte_limits(self):
+        for number in range(6):
+            self.put(f"segment-{number:06d}.ts", b"media")
+        code, _, body = self.request("PUT", "segment-000006.ts", "Content-Length: 1\r\n", b"x")
+        self.assertEqual(code, 409)
+        self.assertIn("reorder", json.loads(body)["error"])
+        self.assertEqual(self.stream.process_error(), json.loads(body)["error"])
+
     def test_ffmpeg_sends_loopback_uploads_directly(self):
         self.assertIn("127.0.0.1", self.ffmpeg_env.get("no_proxy", "").split(","))
 
