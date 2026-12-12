@@ -83,7 +83,7 @@ const capturePath = "/api/session/" + captureId
 function page({ sessionId = captureId, overrideStatus = {} as Record<string, unknown>, maxChunkBytes = 24 * 1024 * 1024, surface = "browser", includeAudio = true, legacyServer = false, popupBlocked = false, devicePixelRatio = 1,
   displayScale = 1, userAgent = "Chrome/156.0.0.0", deliversVideo = true, supportsAvc3 = false,
   overrideSettings = {} as Record<string, unknown>, upload = async () => {},
-  stopFailure = "", firstPlayStatus = 502, retryFailure = false,
+  stopFailure = "", firstPlayStatus = 502, retryFailure = false, playDelay = Promise.resolve(),
   readPlayback = async (): Promise<unknown> => ({ fps: "59.940", speed: 1, cachePercent: 100 }),
   readDisplay = async (_destination: KodiDestination): Promise<DisplayMode | null> =>
     ({ width: 1920, height: 1080, fps: 59.94006 }),
@@ -221,6 +221,7 @@ function page({ sessionId = captureId, overrideStatus = {} as Record<string, unk
         : new Response(null, { status: 204 })
       case capturePath + "/play":
         playCount++
+        await playDelay
         if (playCount === 1 && firstPlayStatus === 409) {
           return new Response(JSON.stringify({ error: "Waiting for enough HLS video to start." }), { status: 409 })
         }
@@ -1236,6 +1237,32 @@ for (const source of ["existing", "new"]) {
     }
   })
 }
+
+test("A slow automatic open cannot delay detection of a stopped encoder", async () => {
+  let release!: () => void
+  const playDelay = new Promise<void>(resolve => { release = resolve })
+  const overrideStatus = { ready: true, error: null as string | null }
+  const ui = page({ firstPlayStatus: 200, playDelay, overrideStatus })
+  await wait()
+  await ui.controls("start").click()
+  const opening = ui.tick()
+  await wait()
+  try {
+    await ui.tick()
+    assert.equal(ui.requests.filter(request => request.url.endsWith("/play")).length, 1)
+    overrideStatus.ready = false
+    overrideStatus.error = "FFmpeg stopped."
+    await ui.tick()
+    assert.equal(ui.stoppedTracks, 2)
+    assert.match(ui.controls("status").textContent, /FFmpeg stopped/)
+  } finally {
+    release()
+    await opening
+  }
+  await wait()
+  assert.equal(ui.requests.some(request => request.url.endsWith("/kodi")), false)
+  assert.match(ui.controls("status").textContent, /FFmpeg stopped/)
+})
 
 test("Only a temporary buffer refusal retries automatically on a ready poll", async () => {
   for (const [firstPlayStatus, expected] of [[409, 2], [502, 1], [200, 1]]) {

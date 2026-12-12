@@ -137,6 +137,7 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
   async function refresh(active: CaptureSession) {
     if (current() !== active || active.polling) return
     active.polling = true
+    let ready: boolean
     try {
       const state = await Server.readJson(active.path, Responses.status)
       if (current() !== active) return
@@ -146,13 +147,15 @@ function createCapture(view: CaptureView, limits: Pick<ServerSettings, "maxChunk
       }
       view.updateCaptureStats(active)
       view.updateStreamStats(state, active)
-      await active.playback.updateReady(state.ready)
-      view.changed()
+      ready = state.ready
     } catch (error) {
       if (current() === active) await stopCapture(errorMessage(error), "error")
+      return
     } finally {
       active.polling = false
     }
+    await active.playback.updateReady(ready)
+    if (current() === active) view.changed()
   }
 
   function captureEndMessage(active: CaptureSession, reason: string): string {
