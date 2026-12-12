@@ -39,16 +39,13 @@ class FrameTiming:
         frame = MS_PER_SECOND / Fraction(str(fps))
         return cls(frame, ceil(keyframe_ms / frame) * frame)
 
-    def align(self, milliseconds):
-        return ceil(milliseconds / self.keyframe_ms) * self.keyframe_ms
-
     def check_capacity(self, requested_ms, count, bitrate):
-        segment_ms = self.align(requested_ms)
-        late_frame_target = floor((segment_ms + self.frame_ms) / MS_PER_SECOND + Fraction(1, 2))
-        target = max(ceil(segment_ms / MS_PER_SECOND), late_frame_target)
-        minimum = self.align(MIN_LIVE_TARGETS * target * MS_PER_SECOND)
-        extended = minimum + segment_ms - self.keyframe_ms
-        window = max(self.align(max(requested_ms, self.keyframe_ms) * count), extended)
+        cut_delay_ms = self.keyframe_ms + self.frame_ms
+        segment_ms = requested_ms + cut_delay_ms
+        target = floor(segment_ms / MS_PER_SECOND + Fraction(1, 2))
+        playlist_ms = max(count * requested_ms + cut_delay_ms, count * cut_delay_ms + requested_ms)
+        extended_ms = MIN_LIVE_TARGETS * target * MS_PER_SECOND + segment_ms
+        window = max(playlist_ms, extended_ms)
         retained = window + segment_ms
         check_hls_size(window + retained + segment_ms, bitrate)
         check_fragment_size(self.keyframe_ms, bitrate)

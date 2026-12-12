@@ -42,32 +42,52 @@ class LiveWindowTest(unittest.TestCase):
             with self.buffer.read(name) as media:
                 self.assertEqual(media, b"video")
 
+    def test_early_keyframe_can_push_the_next_cut_past_the_nominal_interval(self):
+        settings = HlsSettings.from_request({})
+        self.buffer = HlsBuffer(settings.playlist_size, target_seconds=settings.target_seconds)
+        playlists = [self.publish(duration) for duration in (2, 3.5, 2)]
+        for playlist in playlists:
+            self.assertIn("#EXT-X-TARGETDURATION:4\n", playlist)
+        self.check_window(playlists[-1], 0, (2, 3.5, 2))
+        self.assertIsNone(self.buffer.error)
+
+    def test_irregular_cuts_reserve_space_for_live_and_retired_segments(self):
+        with self.assertRaisesRegex(ValueError, "memory"):
+            HlsSettings.from_request({"segmentSeconds": 3, "keyframeMs": 3000,
+                                      "playlistSize": 4, "videoBitsPerSecond": 89_000_000})
+
     def test_one_late_frame_keeps_the_first_hls_target(self):
         settings = HlsSettings.from_request({"segmentSeconds": 1.4, "keyframeMs": 1400,
                                              "fps": 10, "playlistSize": 3, "startBufferSeconds": 4.2})
         self.buffer = HlsBuffer(3, target_seconds=settings.target_seconds)
-        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.4))
-        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.5))
+        self.assertIn("#EXT-X-TARGETDURATION:3", self.publish(1.4))
+        self.assertIn("#EXT-X-TARGETDURATION:3", self.publish(1.5))
         self.assertIsNone(self.buffer.error)
 
     def test_slower_capture_than_requested_can_still_publish_a_late_frame(self):
         settings = HlsSettings.from_request({"segmentSeconds": 1.4, "keyframeMs": 1400})
         self.buffer = HlsBuffer(3, target_seconds=settings.target_seconds)
-        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.4))
-        self.assertIn("#EXT-X-TARGETDURATION:2", self.publish(1.5))
+        self.assertIn("#EXT-X-TARGETDURATION:3", self.publish(1.4))
+        self.assertIn("#EXT-X-TARGETDURATION:3", self.publish(1.5))
 
     def test_window_budget_covers_frame_alignment_and_transport(self):
         options = {"segmentSeconds": 1.3, "keyframeMs": 1300, "playlistSize": 20}
-        for fps, bitrate in ((24, 98_300_000), (24, 95_000_000), (60, 98_000_000)):
+        for fps, bitrate in ((24, 95_000_000), (24, 86_000_000), (60, 87_000_000)):
             with self.subTest(fps=fps, bitrate=bitrate), self.assertRaisesRegex(ValueError, "memory"):
                 HlsSettings.from_request({**options, "fps": fps, "videoBitsPerSecond": bitrate})
-        self.assertEqual(HlsSettings.from_request({**options, "fps": 60, "videoBitsPerSecond": 95_000_000}).playlist_size, 20)
+        self.assertEqual(HlsSettings.from_request({**options, "fps": 60, "videoBitsPerSecond": 86_000_000}).playlist_size, 20)
+
+    def test_each_keyframe_can_be_a_frame_late_in_a_long_playlist(self):
+        options = {"fps": 5, "keyframeMs": 1600, "segmentSeconds": 1, "playlistSize": 20}
+        with self.assertRaisesRegex(ValueError, "memory"):
+            HlsSettings.from_request({**options, "videoBitsPerSecond": 71_400_000})
+        self.assertEqual(HlsSettings.from_request({**options, "videoBitsPerSecond": 65_000_000}).playlist_size, 20)
 
     def test_fractional_frame_rate_can_push_a_fragment_over_the_queue_limit(self):
-        options = {"segmentSeconds": 3, "keyframeMs": 3000, "playlistSize": 4, "videoBitsPerSecond": 89_400_000}
+        options = {"segmentSeconds": 1.5, "keyframeMs": 3000, "playlistSize": 4, "videoBitsPerSecond": 89_400_000}
         with self.assertRaisesRegex(ValueError, "queue"):
             HlsSettings.from_request({**options, "fps": 59.94})
-        self.assertEqual(HlsSettings.from_request({**options, "fps": 60}).target_seconds, 3)
+        self.assertEqual(HlsSettings.from_request({**options, "fps": 60}).target_seconds, 5)
 
     def test_invalid_fps_is_rejected_before_timing_calculation(self):
         for fps in (0, True, 61, "24"):

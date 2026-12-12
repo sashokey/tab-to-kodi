@@ -556,7 +556,7 @@ class WindowTimingTest(unittest.TestCase):
 
     def test_queue_budget_includes_audio_for_a_full_keyframe_interval(self):
         from pipeline import HlsSettings
-        options = {"segmentSeconds": 3.5, "playlistSize": 4, "keyframeMs": 3000,
+        options = {"segmentSeconds": 1.5, "playlistSize": 4, "keyframeMs": 3000,
                    "videoBitsPerSecond": 89_300_000}
         self.assertEqual(HlsSettings.from_request(options).playlist_size, 4)
         with self.assertRaisesRegex(ValueError, "queue"):

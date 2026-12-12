@@ -1275,7 +1275,7 @@ test("Reject an unaffordable HLS window before opening the capture picker", asyn
 
 test("A nominal fragment larger than the queue is rejected before requesting capture", async () => {
   const ui = page({ preferences: {
-    "video-mbps": 100, "keyframe-ms": 3000, "segment-seconds": 3, "playlist-size": 4,
+    "video-mbps": 100, "keyframe-ms": 3000, "segment-seconds": 1.5, "playlist-size": 4,
   } })
   await wait()
   await ui.controls("start").click()
@@ -1478,7 +1478,7 @@ test("Closing an upload queue discards remaining slices and later blobs", async 
 
 test("The preflight accounts for capture FPS before choosing a tab", async () => {
   const ui = page({ preferences: {
-    "fps": 24, "video-mbps": 95, "send-audio": false, "segment-seconds": 1.3, "keyframe-ms": 1300, "playlist-size": 20,
+    "fps": 24, "video-mbps": 86, "send-audio": false, "segment-seconds": 1.3, "keyframe-ms": 1300, "playlist-size": 20,
   } })
   await wait()
   await ui.controls("start").click()

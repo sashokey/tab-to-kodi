@@ -145,7 +145,7 @@ class PipelineTest(unittest.TestCase):
             subprocess.run(
                 ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
                  "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-                 "-t", "12", "-c:v", "libx264", "-threads:v", "1", "-g", "10",
+                 "-t", "18", "-c:v", "libx264", "-threads:v", "1", "-g", "10",
                  "-sc_threshold", "0", "-c:a", "aac",
                  "-movflags", "frag_keyframe+empty_moov+default_base_moof", str(source)],
                 check=True, timeout=10,
@@ -158,7 +158,7 @@ class PipelineTest(unittest.TestCase):
             while time.monotonic() < deadline:
                 _, body = self.request("GET", path)
                 state = json.loads(body)
-                if state["ready"] and state["latest"] and int(state["latest"]["segment"][8:-3]) >= 4:
+                if state["ready"] and state["latest"] and int(state["latest"]["segment"][8:-3]) >= 7:
                     break
                 self.assertIsNone(state["error"], state)
                 time.sleep(0.1)
@@ -181,6 +181,8 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(self.request("HEAD", url.path), (200, b""))
             playlist = body.decode().splitlines()
+            self.assertIn("#EXT-X-TARGETDURATION:4", playlist)
+            self.assertGreaterEqual(sum(float(line[8:-1]) for line in playlist if line.startswith("#EXTINF:")), 12)
             self.assertNotIn("#EXT-X-MEDIA-SEQUENCE:0", playlist)
             first_file = next(line for line in playlist if line.endswith(".ts"))
             segment_url = url.path.rsplit("/", 1)[0] + "/" + first_file
